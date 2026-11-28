@@ -21,6 +21,8 @@ public class AppDbContext : DbContext
         => Set<DelivererIntent>();
     public DbSet<DelivererIntentDetails> DelivererIntentDetails
         => Set<DelivererIntentDetails>();
+    public DbSet<CollaborativeDealDetails> CollaborativeDealDetails
+        => Set<CollaborativeDealDetails>();
 
     public DbSet<VerificationProvider> VerificationProviders => Set<VerificationProvider>();
     public DbSet<VerificationOutcome> VerificationOutcomes => Set<VerificationOutcome>();

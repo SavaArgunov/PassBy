@@ -12,6 +12,7 @@ using PassByBack.Authorization;
 using PassByBack.Data;
 using PassByBack.Models.Entities;
 using PassByBack.Services;
+using PassByBack.Services.Deals;
 using PassByBack.Services.Verification;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -75,6 +76,7 @@ builder.Services.AddRoleAuthorization();
 
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<DelivererOrderService>();
+builder.Services.AddScoped<DealService>();
 
 var verificationConnection = builder.Configuration.GetConnectionString("DefaultConnection");
 

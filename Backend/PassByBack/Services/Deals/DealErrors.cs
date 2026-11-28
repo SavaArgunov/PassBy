@@ -1,0 +1,97 @@
+using Microsoft.Data.SqlClient;
+
+namespace PassByBack.Services.Deals;
+
+/// <summary>Помилка операції з угодою: HTTP-статус, машинний код і повідомлення.</summary>
+public sealed record DealError(int Status, string Code, string Message);
+
+public sealed class DealException(DealError error) : Exception(error.Message)
+{
+    public DealError Error { get; } = error;
+}
+
+public static class DealErrors
+{
+    // 400
+    public static readonly DealError InvalidTerms =
+        new(400, "invalid_terms", "Некоректні умови угоди.");
+    public static readonly DealError TermsUnchanged =
+        new(400, "terms_unchanged", "Нова редакція повинна змінювати хоча б одну умову угоди.");
+    public static readonly DealError RequesterNotParty =
+        new(400, "requester_not_party", "Замовник повинен бути відправником або отримувачем посилки.");
+    public static readonly DealError DelivererIsParty =
+        new(400, "deliverer_is_party", "Кур'єр не може бути відправником або отримувачем посилки.");
+    public static readonly DealError ParticipantUnavailable =
+        new(400, "participant_unavailable", "Відправника або отримувача не знайдено, або його акаунт заблоковано.");
+
+    // 403
+    public static readonly DealError NotContractingParty =
+        new(403, "not_contracting_party", "Цю дію може виконати лише кур'єр або замовник угоди.");
+
+    // 404
+    public static readonly DealError DealNotFound =
+        new(404, "deal_not_found", "Угоду не знайдено.");
+    public static readonly DealError InteractionNotFound =
+        new(404, "interaction_not_found", "Взаємодію не знайдено.");
+
+    // 409
+    public static readonly DealError InteractionNotMutual =
+        new(409, "interaction_not_mutual", "Взаємодію ще не погоджено обома сторонами.");
+    public static readonly DealError OrdersNotEligible =
+        new(409, "orders_not_eligible", "Пов'язані замовлення не можуть брати участь в угоді.");
+    public static readonly DealError ActiveDealExists =
+        new(409, "active_deal_exists", "Для одного із замовлень уже існує активна угода.");
+    public static readonly DealError OrderFulfilled =
+        new(409, "order_fulfilled", "Одне із замовлень уже виконано.");
+    public static readonly DealError DealNotDraft =
+        new(409, "deal_not_draft", "Умови можна змінювати лише до підтвердження угоди обома сторонами.");
+    public static readonly DealError TermsRevisionOutdated =
+        new(409, "terms_revision_outdated", "Умови угоди змінилися. Оновіть угоду та повторіть дію.");
+    public static readonly DealError DealFinalized =
+        new(409, "deal_finalized", "Угоду завершено, її більше не можна змінювати.");
+    public static readonly DealError InvalidTransition =
+        new(409, "invalid_deal_transition", "Недопустимий перехід стану угоди.");
+    public static readonly DealError Busy =
+        new(409, "deal_busy", "Угода зараз змінюється іншим запитом. Повторіть спробу.");
+
+    /// <summary>
+    /// Перетворює помилку SQL Server на <see cref="DealError"/>.
+    /// Повертає null для невідомих помилок: їх не слід приховувати.
+    /// </summary>
+    public static DealError? FromSql(SqlException ex) => ex.Number switch
+    {
+        // Параметри (Create/Update/Accept/Fail CollaborativeDeal)
+        51110 or 51112 or 51422 or 51423 or 51442 or 51462 => InvalidTerms,
+        51431 or 51487 => TermsUnchanged,
+
+        // Угода або взаємодія відсутня; сторонній користувач бачить те саме,
+        // щоб не розкривати існування чужих угод.
+        51101 or 51114 => InteractionNotFound,
+        51115 => InteractionNotFound,
+        51424 or 51426 or 51427 or 51445 or 51447 or 51448 or 51463 or 51464 or 51465 => DealNotFound,
+
+        // Стан взаємодії та замовлень
+        51113 or 51425 or 51446 => InteractionNotMutual,
+        51116 or 51117 or 51118 => OrdersNotEligible,
+        51119 or 51454 => ActiveDealExists,
+        51120 => OrderFulfilled,
+
+        // Стан угоди
+        51429 or 51450 or 51467 or 51488 or 51489 => DealNotDraft,
+        51430 or 51453 => TermsRevisionOutdated,
+        51483 => DealFinalized,
+        51485 => InvalidTransition,
+
+        // Учасники (TR_CollaborativeDeal_Participants)
+        51801 => RequesterNotParty,
+        51802 => DelivererIsParty,
+        51803 => ParticipantUnavailable,
+        547 => ParticipantUnavailable,
+
+        // Конкурентні зміни
+        51102 or 51103 or 51104 or 51428 or 51432 or 51433 or 51449 or 51455 or 51456
+            or 51466 or 51468 or 51469 or 1205 => Busy,
+
+        _ => null
+    };
+}
