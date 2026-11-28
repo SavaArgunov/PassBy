@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using PassByBack.DTO.Deals;
+using PassByBack.Models.Views;
 using PassByBack.Services.Deals;
 
 namespace PassByBack.Controllers;
@@ -34,7 +35,8 @@ public sealed class DealExceptionFilter : IExceptionFilter
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class DealsController(
     DealService deals,
-    DealConfirmationService confirmations) : ControllerBase
+    DealConfirmationService confirmations,
+    DeliveryStageService stages) : ControllerBase
 {
     private long UserId =>
         long.Parse(User.FindFirstValue(JwtRegisteredClaimNames.Sub)!, CultureInfo.InvariantCulture);
@@ -86,4 +88,43 @@ public sealed class DealsController(
     [HttpGet("{dealId:long:min(1)}/confirmation-codes")]
     public Task<DealConfirmationCodesResponse> GetConfirmationCodes(long dealId, CancellationToken cancellationToken) =>
         confirmations.GetCodesAsync(UserId, dealId, cancellationToken);
+
+    /// <summary>Поточний етап доставки посилки.</summary>
+    [HttpGet("{dealId:long:min(1)}/stage")]
+    public async Task<DeliveryStageResponse> GetStage(long dealId, CancellationToken cancellationToken)
+    {
+        var (deal, current) = await stages.GetCurrentAsync(UserId, dealId, cancellationToken);
+        var last = current is null ? null : ToStageChange(current);
+        return new DeliveryStageResponse(dealId, deal.DealExecutionStatusCode, last?.Stage, last);
+    }
+
+    /// <summary>Історія змін етапів: етап, попередній етап, час, виконавець, причина проблеми.</summary>
+    [HttpGet("{dealId:long:min(1)}/stage/history")]
+    public async Task<DeliveryStageHistoryResponse> GetStageHistory(long dealId, CancellationToken cancellationToken)
+    {
+        var history = await stages.GetHistoryAsync(UserId, dealId, cancellationToken);
+        return new DeliveryStageHistoryResponse(dealId, history.Select(ToStageChange).ToList());
+    }
+
+    /// <summary>
+    /// Зміна етапу учасником угоди. Сервер перевіряє права та допустимий перехід;
+    /// для «Проблема» потрібна причина, для «Забрана» — код передачі від відправника.
+    /// </summary>
+    [HttpPost("{dealId:long:min(1)}/stage")]
+    public async Task<DeliveryStageChangeResponse> ChangeStage(
+        long dealId, ChangeDeliveryStageRequest request, CancellationToken cancellationToken)
+    {
+        var change = await stages.ChangeAsync(
+            UserId, dealId, request.Stage, request.ProblemReason, request.PickupCode, cancellationToken);
+        return ToStageChange(change);
+    }
+
+    private static DeliveryStageChangeResponse ToStageChange(DealDeliveryStageHistory change) => new(
+        change.DealDeliveryStageChangeId,
+        change.StageSequence,
+        change.PreviousDeliveryStageCode,
+        change.DeliveryStageCode,
+        change.ChangedAtUtc,
+        change.ChangedByUserId,
+        change.ProblemReason);
 }

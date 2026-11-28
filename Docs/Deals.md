@@ -69,6 +69,9 @@ sqlcmd -S <server> -d PassBy -I -b -i Database/PassBy_Migration_2026-11-28_01_De
 | GET | `/api/deals/{id}/confirmation` | учасник | Стан взаємного підтвердження |
 | POST | `/api/deals/{id}/confirmation` | сторона угоди | Підтвердити поточну редакцію |
 | GET | `/api/deals/{id}/confirmation-codes` | відправник / отримувач | Коди передачі та отримання |
+| GET | `/api/deals/{id}/stage` | учасник | Поточний етап доставки |
+| GET | `/api/deals/{id}/stage/history` | учасник | Історія змін етапів |
+| POST | `/api/deals/{id}/stage` | учасник (див. правила) | Змінити етап |
 
 ```json
 POST /api/deals
@@ -153,3 +156,34 @@ POST /api/deals/7/confirmation
 `ConfirmDealHandover` для backend заборонено: передача посилки завжди має запис
 `PickedUp` у журналі. Угоди, передані до міграції, отримують відновлений запис
 `PickedUp` від імені кур'єра.
+
+### API етапів
+
+```json
+POST /api/deals/7/stage
+{ "stage": "PickedUp", "pickupCode": "K7QX-M2PA" }
+
+POST /api/deals/7/stage
+{ "stage": "Problem", "problemReason": "Посилка пошкоджена" }
+
+200 OK
+{ "changeId": 12, "sequence": 3, "previousStage": "InProgress", "stage": "Problem",
+  "changedAtUtc": "2026-11-28T18:30:00Z", "changedByUserId": 41,
+  "problemReason": "Посилка пошкоджена" }
+```
+
+`GET /stage` повертає `{ dealId, dealStatus, currentStage, lastChange }`.
+`currentStage: null` означає, що посилку ще не передано кур'єру.
+`GET /stage/history` повертає `{ dealId, changes: [...] }` у порядку переходів.
+Код передачі нечутливий до регістру, пробілів і дефісів.
+
+| Ситуація | Відповідь |
+|---|---|
+| Сторонній користувач | 404 `deal_not_found` |
+| Не кур'єр встановлює `PickedUp` / `InProgress` | 403 `deliverer_only` |
+| Неправильний чи відсутній код передачі | 400 `invalid_pickup_code` |
+| `Problem` без причини або причина для іншого етапу | 400 `problem_reason_required` |
+| Невідомий етап | 400 `invalid_stage` |
+| `Delivered` вручну | 409 `stage_set_by_completion` |
+| Недопустимий перехід (повтор, `Problem` до передачі тощо) | 409 `invalid_stage_transition` |
+| Угода не погоджена або вже завершена | 409 `deal_not_in_delivery` |

@@ -112,3 +112,37 @@ public sealed record DealConfirmationResponse(
 /// Кожен бачить лише свій код; кур'єр кодів не отримує.
 /// </summary>
 public sealed record DealConfirmationCodesResponse(long DealId, string? PickupCode, string? DeliveryCode);
+
+/// <summary>
+/// Зміна етапу доставки: PickedUp, InProgress або Problem.
+/// Для PickedUp кур'єр передає код, який показує відправник;
+/// для Problem обов'язкова причина.
+/// </summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ChangeDeliveryStageRequest(
+    [Required, StringLength(64)] string Stage,
+    [StringLength(1000)] string? ProblemReason = null,
+    [StringLength(32)] string? PickupCode = null);
+
+public sealed record DeliveryStageChangeResponse(
+    long ChangeId,
+    int Sequence,
+    string? PreviousStage,
+    string Stage,
+    DateTime ChangedAtUtc,
+    long ChangedByUserId,
+    string? ProblemReason);
+
+/// <summary>
+/// Поточний етап доставки. CurrentStage = null означає, що посилку
+/// ще не передано кур'єру.
+/// </summary>
+public sealed record DeliveryStageResponse(
+    long DealId,
+    string DealStatus,
+    string? CurrentStage,
+    DeliveryStageChangeResponse? LastChange);
+
+public sealed record DeliveryStageHistoryResponse(
+    long DealId,
+    IReadOnlyList<DeliveryStageChangeResponse> Changes);
