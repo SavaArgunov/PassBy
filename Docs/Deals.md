@@ -21,6 +21,9 @@ sqlcmd -S <server> -d PassBy -I -b -i Database/PassBy_Migration_2026-11-28_01_De
 | Скрипт | Що додає |
 |---|---|
 | `..._01_DealParticipants.sql` | `TR_CollaborativeDeal_Participants`: замовник є відправником або отримувачем; кур'єр не є жодним із них; новий відправник/отримувач не заблокований |
+| `..._02_DeliveryStages.sql` | `DeliveryStage`, журнал `DealDeliveryStageChange`, `vDealDeliveryStageHistory`, `ChangeDealDeliveryStage` |
+
+Перевірка після міграцій: `Tests/PassBy_SmokeTest_2026-11-28.sql` (усі зміни відкочуються).
 
 ## Модель угоди та погоджені умови
 
@@ -127,3 +130,26 @@ POST /api/deals/7/confirmation
 Ключ обов'язковий, без нього API не стартує. Для продакшену задайте власний
 ключ (`openssl rand -base64 32`); зміна ключа робить коди наявних угод
 нечитабельними.
+
+## Етапи доставки та історія змін
+
+Етап посилки погодженої угоди: `PickedUp` (Забрана), `InProgress` (У процесі),
+`Delivered` (Доставлена), `Problem` (Проблема). Геолокація кур'єра не зберігається.
+
+Зберігання: append-only журнал `dbo.DealDeliveryStageChange` (етап, порядковий
+номер, час UTC, виконавець, причина проблеми). **Поточний етап** — останній
+запис журналу, окремого поля немає. `vDealDeliveryStageHistory` додає
+попередній етап і ознаку `isCurrent`. Змінити чи видалити запис неможливо
+(тригер і права), новий запис додає лише `ChangeDealDeliveryStage`.
+
+| Перехід | Хто | Стан угоди |
+|---|---|---|
+| — → `PickedUp` | кур'єр, з кодом передачі від відправника | `AwaitingHandover → InTransit` |
+| `PickedUp` → `InProgress` | кур'єр | `InTransit` |
+| `PickedUp` / `InProgress` → `Problem` | будь-який учасник, причина обов'язкова | `InTransit` |
+| `Problem` → `InProgress` | кур'єр (проблему вирішено) | `InTransit` |
+| → `Delivered` | лише взаємне підтвердження завершення | — |
+
+`ConfirmDealHandover` для backend заборонено: передача посилки завжди має запис
+`PickedUp` у журналі. Угоди, передані до міграції, отримують відновлений запис
+`PickedUp` від імені кур'єра.
