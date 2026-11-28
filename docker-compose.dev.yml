@@ -62,6 +62,9 @@ services:
       Jwt__Key: ${JWT_KEY:-dev-only-key-change-me-0123456789abcdef}
       Jwt__Issuer: PassByBack
       Jwt__Audience: PassByClients
+      # Ключ AES-256 (base64, 32 байти) для шифрування кодів підтвердження угод.
+      # Згенерувати: openssl rand -base64 32
+      Deals__ConfirmationCodeKey: ${DEALS_CONFIRMATION_CODE_KEY:-ZGV2LW9ubHktZGVhbC1jb2RlLWtleS0wMTIzNDU2Nzg=}
       ConnectionStrings__DefaultConnection: "Server=tcp:passby-sql.database.windows.net,1433;Initial Catalog=PassBy;Persist Security Info=False;User ID=passby_backend;Password=${PASSBY_AZURE_SQL_PASSWORD:?Azure SQL password is required};MultipleActiveResultSets=False;Encrypt=True;TrustServerCertificate=False;Connection Timeout=30"
 
 volumes:

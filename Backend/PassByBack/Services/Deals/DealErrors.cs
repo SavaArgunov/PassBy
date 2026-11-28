@@ -27,6 +27,8 @@ public static class DealErrors
     // 403
     public static readonly DealError NotContractingParty =
         new(403, "not_contracting_party", "Цю дію може виконати лише кур'єр або замовник угоди.");
+    public static readonly DealError CodesNotAvailableToUser =
+        new(403, "codes_not_available_to_user", "Коди підтвердження доступні лише відправнику та отримувачу.");
 
     // 404
     public static readonly DealError DealNotFound =
@@ -51,6 +53,10 @@ public static class DealErrors
         new(409, "deal_finalized", "Угоду завершено, її більше не можна змінювати.");
     public static readonly DealError InvalidTransition =
         new(409, "invalid_deal_transition", "Недопустимий перехід стану угоди.");
+    public static readonly DealError AlreadyConfirmed =
+        new(409, "already_confirmed", "Ви вже підтвердили цю редакцію умов. Очікується підтвердження іншої сторони.");
+    public static readonly DealError CodesNotAvailable =
+        new(409, "codes_not_available", "Коди підтвердження з'являються після погодження угоди і діють до її завершення.");
     public static readonly DealError Busy =
         new(409, "deal_busy", "Угода зараз змінюється іншим запитом. Повторіть спробу.");
 
@@ -79,6 +85,7 @@ public static class DealErrors
         // Стан угоди
         51429 or 51450 or 51467 or 51488 or 51489 => DealNotDraft,
         51430 or 51453 => TermsRevisionOutdated,
+        51452 => AlreadyConfirmed,
         51483 => DealFinalized,
         51485 => InvalidTransition,
 
@@ -89,7 +96,7 @@ public static class DealErrors
         547 => ParticipantUnavailable,
 
         // Конкурентні зміни
-        51102 or 51103 or 51104 or 51428 or 51432 or 51433 or 51449 or 51455 or 51456
+        51102 or 51103 or 51104 or 51428 or 51432 or 51433 or 51449 or 51451 or 51455 or 51456
             or 51466 or 51468 or 51469 or 1205 => Busy,
 
         _ => null

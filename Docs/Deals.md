@@ -63,6 +63,9 @@ sqlcmd -S <server> -d PassBy -I -b -i Database/PassBy_Migration_2026-11-28_01_De
 | POST | `/api/deals` | сторона взаємодії | Запропонувати умови (Draft) |
 | PUT | `/api/deals/{id}/terms` | сторона угоди | Нова редакція умов |
 | POST | `/api/deals/{id}/cancel` | сторона угоди | Скасувати чернетку |
+| GET | `/api/deals/{id}/confirmation` | учасник | Стан взаємного підтвердження |
+| POST | `/api/deals/{id}/confirmation` | сторона угоди | Підтвердити поточну редакцію |
+| GET | `/api/deals/{id}/confirmation-codes` | відправник / отримувач | Коди передачі та отримання |
 
 ```json
 POST /api/deals
@@ -76,3 +79,51 @@ POST /api/deals
 ```
 
 `senderUserId` / `receiverUserId` необов'язкові: за замовчуванням ним стає замовник.
+
+## Взаємне підтвердження угоди
+
+Окремої таблиці підтверджень немає, обидва факти випливають з наявних даних:
+
+* автор редакції (`lastProposedByUserId`) погоджується з нею, коли її пропонує;
+  час його підтвердження — початок цієї Draft-версії в temporal-історії;
+* друга сторона підтверджує `POST /confirmation` → `AcceptCollaborativeDeal`
+  (`Draft → AwaitingHandover`), час її підтвердження — `agreedAtUtc`.
+
+Угода погоджена лише тоді, коли поточну редакцію погодили обидві сторони.
+Нова редакція (`PUT /terms`) скидає погодження іншої сторони.
+
+```json
+POST /api/deals/7/confirmation
+{ "expectedTermsRevision": 2 }
+
+200 OK
+{
+  "dealId": 7, "confirmationStatus": "Agreed", "dealStatus": "AwaitingHandover",
+  "termsRevision": 2, "isAgreed": true, "agreedAtUtc": "2026-11-28T18:10:04Z",
+  "deliverer":         { "userId": 3, "confirmed": true, "confirmedAtUtc": "2026-11-28T18:09:51Z" },
+  "deliveryRequester": { "userId": 5, "confirmed": true, "confirmedAtUtc": "2026-11-28T18:10:04Z" },
+  "awaitingUserId": null, "alreadyConfirmed": false
+}
+```
+
+`confirmationStatus`: `AwaitingDeliverer`, `AwaitingDeliveryRequester`, `Agreed`, `Cancelled`.
+
+| Ситуація | Відповідь |
+|---|---|
+| Повторне підтвердження (автор редакції або вже погоджена угода) | 200, `alreadyConfirmed: true`, нічого не змінюється |
+| Редакція змінилася (`expectedTermsRevision` неактуальна) | 409 `terms_revision_outdated` |
+| Скасована угода | 409 `deal_finalized` |
+| Відправник/отримувач — третя особа | 403 `not_contracting_party` |
+| Сторонній користувач | 404 `deal_not_found` |
+
+### Коди підтвердження
+
+У момент погодження бекенд генерує два 8-символьні коди й передає їх
+`AcceptCollaborativeDeal` у зашифрованому вигляді (AES-256-GCM, ключ
+`Deals:ConfirmationCodeKey`, base64 32 байти). Відправник бачить код передачі
+(поки посилку не передано), отримувач бачить код доставки. Кур'єр кодів не
+отримує: він вводить код, який йому показують при передачі та врученні посилки.
+
+Ключ обов'язковий, без нього API не стартує. Для продакшену задайте власний
+ключ (`openssl rand -base64 32`); зміна ключа робить коди наявних угод
+нечитабельними.

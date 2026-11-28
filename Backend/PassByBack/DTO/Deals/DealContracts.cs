@@ -75,3 +75,40 @@ public static class DealParticipantRoles
     public const string Sender = "Sender";
     public const string Receiver = "Receiver";
 }
+
+/// <summary>
+/// Погодження поточної редакції умов. expectedTermsRevision гарантує,
+/// що користувач погоджує саме ту редакцію, яку бачив.
+/// </summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ConfirmDealRequest(
+    [Range(typeof(long), "1", "9223372036854775807")] long ExpectedTermsRevision);
+
+public static class DealConfirmationStatuses
+{
+    public const string AwaitingDeliverer = "AwaitingDeliverer";
+    public const string AwaitingDeliveryRequester = "AwaitingDeliveryRequester";
+    public const string Agreed = "Agreed";
+    public const string Cancelled = "Cancelled";
+}
+
+/// <summary>Підтвердження однієї сторони угоди.</summary>
+public sealed record PartyConfirmation(long UserId, bool Confirmed, DateTime? ConfirmedAtUtc);
+
+public sealed record DealConfirmationResponse(
+    long DealId,
+    string ConfirmationStatus,
+    string DealStatus,
+    long TermsRevision,
+    bool IsAgreed,
+    DateTime? AgreedAtUtc,
+    PartyConfirmation Deliverer,
+    PartyConfirmation DeliveryRequester,
+    long? AwaitingUserId,
+    bool? AlreadyConfirmed = null);
+
+/// <summary>
+/// Коди підтвердження для відправника (pickupCode) та отримувача (deliveryCode).
+/// Кожен бачить лише свій код; кур'єр кодів не отримує.
+/// </summary>
+public sealed record DealConfirmationCodesResponse(long DealId, string? PickupCode, string? DeliveryCode);

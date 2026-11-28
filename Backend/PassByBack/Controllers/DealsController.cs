@@ -32,7 +32,9 @@ public sealed class DealExceptionFilter : IExceptionFilter
 [Route("api/deals")]
 [TypeFilter(typeof(DealExceptionFilter))]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class DealsController(DealService deals) : ControllerBase
+public sealed class DealsController(
+    DealService deals,
+    DealConfirmationService confirmations) : ControllerBase
 {
     private long UserId =>
         long.Parse(User.FindFirstValue(JwtRegisteredClaimNames.Sub)!, CultureInfo.InvariantCulture);
@@ -65,4 +67,23 @@ public sealed class DealsController(DealService deals) : ControllerBase
     [HttpPost("{dealId:long:min(1)}/cancel")]
     public Task<DealResponse> Cancel(long dealId, CancellationToken cancellationToken) =>
         deals.CancelDraftAsync(UserId, dealId, cancellationToken);
+
+    /// <summary>Стан взаємного підтвердження: хто з двох сторін погодив поточну редакцію і коли.</summary>
+    [HttpGet("{dealId:long:min(1)}/confirmation")]
+    public Task<DealConfirmationResponse> GetConfirmation(long dealId, CancellationToken cancellationToken) =>
+        confirmations.GetAsync(UserId, dealId, cancellationToken);
+
+    /// <summary>
+    /// Підтвердження поточної редакції умов стороною угоди. Угода стає погодженою
+    /// лише після згоди обох сторін. Повторне підтвердження нічого не змінює.
+    /// </summary>
+    [HttpPost("{dealId:long:min(1)}/confirmation")]
+    public Task<DealConfirmationResponse> Confirm(
+        long dealId, ConfirmDealRequest request, CancellationToken cancellationToken) =>
+        confirmations.ConfirmAsync(UserId, dealId, request, cancellationToken);
+
+    /// <summary>Коди підтвердження передачі (для відправника) і отримання (для отримувача).</summary>
+    [HttpGet("{dealId:long:min(1)}/confirmation-codes")]
+    public Task<DealConfirmationCodesResponse> GetConfirmationCodes(long dealId, CancellationToken cancellationToken) =>
+        confirmations.GetCodesAsync(UserId, dealId, cancellationToken);
 }
