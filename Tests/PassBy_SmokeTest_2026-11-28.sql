@@ -191,6 +191,60 @@ BEGIN TRY
         THROW 51963, N'02: stage history view is inconsistent.', 1;
     SELECT 'PASS' AS result, '02 History: PickedUp -> InProgress -> Problem -> InProgress' AS test;
 
+    --------------------------------------------------
+    -- 03. Завершення доставки
+    --------------------------------------------------
+
+    IF HAS_PERMS_BY_NAME(N'dbo.DealCompletionConfirmation', N'OBJECT', N'INSERT') <> 0
+       OR HAS_PERMS_BY_NAME(N'dbo.DealCompletionConfirmation', N'OBJECT', N'UPDATE') <> 0
+       OR HAS_PERMS_BY_NAME(N'dbo.DealCompletionConfirmation', N'OBJECT', N'DELETE') <> 0
+       OR HAS_PERMS_BY_NAME(N'dbo.ConfirmDealDelivery', N'OBJECT', N'EXECUTE') <> 0
+       OR HAS_PERMS_BY_NAME(N'dbo.ConfirmDealDeliveryCompletion', N'OBJECT', N'EXECUTE') <> 1
+       OR HAS_PERMS_BY_NAME(N'dbo.vDealDeliveryCompletion', N'OBJECT', N'SELECT') <> 1
+        THROW 51970, N'03: unexpected backend permissions.', 1;
+    SELECT 'PASS' AS result, '03 Completion is writable only through procedures' AS test;
+
+    DECLARE @Completion TABLE (collaborativeDealId BIGINT, partyCode VARCHAR(64), wasRecorded BIT,
+                               isCompleted BIT, dealExecutionStatusCode VARCHAR(64));
+
+    INSERT INTO @Completion
+    EXEC dbo.ConfirmDealDeliveryCompletion @CollaborativeDealId = @DealId, @ActorUserId = @Courier;
+
+    IF NOT EXISTS (SELECT 1 FROM @Completion WHERE partyCode = 'Deliverer' AND wasRecorded = 1 AND isCompleted = 0
+                     AND dealExecutionStatusCode = 'InTransit')
+       OR NOT EXISTS (SELECT 1 FROM dbo.vDealDeliveryCompletion WHERE collaborativeDealId = @DealId
+                        AND completionStatusCode = 'AwaitingDeliveryRequester' AND delivererConfirmedByUserId = @Courier
+                        AND delivererConfirmedAtUtc IS NOT NULL AND deliveryRequesterConfirmedAtUtc IS NULL)
+        THROW 51971, N'03: one-sided confirmation completed the delivery.', 1;
+    SELECT 'PASS' AS result, '03 One-sided confirmation keeps InTransit' AS test;
+
+    DELETE FROM @Completion;
+    INSERT INTO @Completion
+    EXEC dbo.ConfirmDealDeliveryCompletion @CollaborativeDealId = @DealId, @ActorUserId = @Courier;
+
+    IF NOT EXISTS (SELECT 1 FROM @Completion WHERE wasRecorded = 0 AND isCompleted = 0)
+       OR (SELECT COUNT(*) FROM dbo.DealCompletionConfirmation WHERE collaborativeDealId = @DealId) <> 1
+        THROW 51972, N'03: repeated confirmation was recorded twice.', 1;
+    SELECT 'PASS' AS result, '03 Repeated confirmation is ignored' AS test;
+
+    DELETE FROM @Completion;
+    INSERT INTO @Completion
+    EXEC dbo.ConfirmDealDeliveryCompletion @CollaborativeDealId = @DealId, @ActorUserId = @Receiver;
+
+    IF NOT EXISTS (SELECT 1 FROM @Completion WHERE partyCode = 'DeliveryRequester' AND wasRecorded = 1
+                     AND isCompleted = 1 AND dealExecutionStatusCode = 'AwaitingPayout')
+       OR NOT EXISTS (SELECT 1 FROM dbo.vDealDeliveryStageHistory WHERE collaborativeDealId = @DealId
+                        AND isCurrent = 1 AND deliveryStageCode = 'Delivered' AND stageSequence = 5
+                        AND changedByUserId = @Receiver)
+       OR NOT EXISTS (SELECT 1 FROM dbo.vDealDeliveryCompletion WHERE collaborativeDealId = @DealId
+                        AND isCompleted = 1 AND completionStatusCode = 'Completed'
+                        AND completedAtUtc = deliveryRequesterConfirmedAtUtc
+                        AND deliveryRequesterConfirmedByUserId = @Receiver)
+       OR NOT EXISTS (SELECT 1 FROM dbo.CollaborativeDeal WHERE collaborativeDealId = @DealId
+                        AND dealExecutionStatusCode = 'AwaitingPayout')
+        THROW 51973, N'03: mutual confirmation did not complete the delivery.', 1;
+    SELECT 'PASS' AS result, '03 Mutual confirmation: Delivered + AwaitingPayout' AS test;
+
     REVERT;
     SET @Impersonated = 0;
 

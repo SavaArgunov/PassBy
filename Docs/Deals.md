@@ -22,6 +22,7 @@ sqlcmd -S <server> -d PassBy -I -b -i Database/PassBy_Migration_2026-11-28_01_De
 |---|---|
 | `..._01_DealParticipants.sql` | `TR_CollaborativeDeal_Participants`: замовник є відправником або отримувачем; кур'єр не є жодним із них; новий відправник/отримувач не заблокований |
 | `..._02_DeliveryStages.sql` | `DeliveryStage`, журнал `DealDeliveryStageChange`, `vDealDeliveryStageHistory`, `ChangeDealDeliveryStage` |
+| `..._03_DeliveryCompletion.sql` | `DealCompletionConfirmation`, `vDealDeliveryCompletion`, `ConfirmDealDeliveryCompletion` |
 
 Перевірка після міграцій: `Tests/PassBy_SmokeTest_2026-11-28.sql` (усі зміни відкочуються).
 
@@ -187,3 +188,30 @@ POST /api/deals/7/stage
 | `Delivered` вручну | 409 `stage_set_by_completion` |
 | Недопустимий перехід (повтор, `Problem` до передачі тощо) | 409 `invalid_stage_transition` |
 | Угода не погоджена або вже завершена | 409 `deal_not_in_delivery` |
+
+## Результат завершення доставки
+
+Підтвердження сторін зберігає `dbo.DealCompletionConfirmation`:
+`(collaborativeDealId, partyCode)`, хто підтвердив, час отримання підтвердження.
+Первинний ключ виключає повторне підтвердження тієї ж сторони, записи незмінні.
+
+| Сторона (`partyCode`) | Хто може підтвердити |
+|---|---|
+| `Deliverer` | кур'єр, з кодом вручення від отримувача |
+| `DeliveryRequester` | замовник або отримувач (якщо це третя особа) |
+
+Підсумковий результат не дублюється окремою таблицею. Друге підтвердження
+атомарно додає фінальний етап `Delivered` (час завершення та останній
+підтверджувач) і переводить угоду `InTransit → AwaitingPayout`. Виплата
+винагороди (`AwaitingPayout → Fulfilled`) — окремий процес, поза межами цих змін.
+`vDealDeliveryCompletion` поєднує обидва підтвердження та час завершення.
+
+Правила:
+
+1. Підтверджувати можна, поки угода `InTransit`, а поточний етап `PickedUp` або `InProgress`.
+2. Під час `Problem` підтвердження заборонено, спершу кур'єр вирішує проблему.
+3. Повтор тієї ж сторони або підтвердження вже завершеної доставки нічого не змінює.
+4. Підтвердження однієї сторони не завершує доставку.
+
+`ConfirmDealDelivery` для backend заборонено. Угоди, доставлені до міграції,
+отримують відновлений етап `Delivered` без підтверджень сторін (вони невідомі).

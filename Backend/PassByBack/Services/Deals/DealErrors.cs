@@ -27,6 +27,8 @@ public static class DealErrors
         new(400, "problem_reason_required", "Для етапу «Проблема» потрібно вказати причину; для інших етапів причина не вказується.");
     public static readonly DealError InvalidPickupCode =
         new(400, "invalid_pickup_code", "Неправильний код передачі посилки.");
+    public static readonly DealError InvalidDeliveryCode =
+        new(400, "invalid_delivery_code", "Неправильний код вручення посилки.");
     public static readonly DealError ParticipantUnavailable =
         new(400, "participant_unavailable", "Відправника або отримувача не знайдено, або його акаунт заблоковано.");
 
@@ -35,6 +37,8 @@ public static class DealErrors
         new(403, "not_contracting_party", "Цю дію може виконати лише кур'єр або замовник угоди.");
     public static readonly DealError DelivererOnly =
         new(403, "deliverer_only", "Цей етап може встановити лише кур'єр.");
+    public static readonly DealError CompletionPartyOnly =
+        new(403, "completion_party_only", "Завершення доставки підтверджують кур'єр і замовник або отримувач посилки.");
     public static readonly DealError CodesNotAvailableToUser =
         new(403, "codes_not_available_to_user", "Коди підтвердження доступні лише відправнику та отримувачу.");
 
@@ -71,6 +75,10 @@ public static class DealErrors
         new(409, "deal_not_in_delivery", "Угода не перебуває на етапі доставки.");
     public static readonly DealError InvalidStageTransition =
         new(409, "invalid_stage_transition", "Недопустимий перехід етапу доставки.");
+    public static readonly DealError ProblemNotResolved =
+        new(409, "problem_not_resolved", "Повідомлено про проблему з доставкою. Підтвердити завершення можна після її вирішення.");
+    public static readonly DealError NotPickedUp =
+        new(409, "not_picked_up", "Посилку ще не передано кур'єру.");
     public static readonly DealError Busy =
         new(409, "deal_busy", "Угода зараз змінюється іншим запитом. Повторіть спробу.");
 
@@ -118,9 +126,18 @@ public static class DealErrors
         51827 => DealNotInDelivery,
         51828 or 51830 => InvalidStageTransition,
 
+        // Завершення доставки (ConfirmDealDeliveryCompletion)
+        51841 => InvalidTerms,
+        51842 or 51843 => DealNotFound,
+        51844 => CompletionPartyOnly,
+        51845 => DealNotInDelivery,
+        51846 => ProblemNotResolved,
+        51847 => NotPickedUp,
+        51850 => InvalidTransition,
+
         // Конкурентні зміни
         51102 or 51103 or 51104 or 51428 or 51432 or 51433 or 51449 or 51451 or 51455 or 51456
-            or 51466 or 51468 or 51469 or 51829 or 2601 or 2627 or 1205 => Busy,
+            or 51466 or 51468 or 51469 or 51829 or 51848 or 2601 or 2627 or 1205 => Busy,
 
         _ => null
     };

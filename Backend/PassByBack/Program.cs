@@ -79,6 +79,7 @@ builder.Services.AddScoped<DelivererOrderService>();
 builder.Services.AddScoped<DealService>();
 builder.Services.AddScoped<DealConfirmationService>();
 builder.Services.AddScoped<DeliveryStageService>();
+builder.Services.AddScoped<DeliveryCompletionService>();
 builder.Services.AddSingleton(DealConfirmationCodes.FromConfiguration(builder.Configuration));
 
 var verificationConnection = builder.Configuration.GetConnectionString("DefaultConnection");
