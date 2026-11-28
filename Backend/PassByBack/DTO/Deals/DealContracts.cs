@@ -146,3 +146,38 @@ public sealed record DeliveryStageResponse(
 public sealed record DeliveryStageHistoryResponse(
     long DealId,
     IReadOnlyList<DeliveryStageChangeResponse> Changes);
+
+/// <summary>
+/// Підтвердження вручення посилки. Кур'єр передає код,
+/// який йому показує отримувач; замовник/отримувач код не передає.
+/// </summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record ConfirmDeliveryCompletionRequest(
+    [StringLength(32)] string? DeliveryCode = null);
+
+public static class DeliveryCompletionStatuses
+{
+    public const string NotConfirmed = "NotConfirmed";
+    public const string AwaitingDeliverer = "AwaitingDeliverer";
+    public const string AwaitingDeliveryRequester = "AwaitingDeliveryRequester";
+    public const string Completed = "Completed";
+}
+
+public sealed record CompletionPartyConfirmation(bool Confirmed, long? ConfirmedByUserId, DateTime? ConfirmedAtUtc);
+
+/// <summary>
+/// Стан завершення доставки. Якщо підтвердила лише одна сторона,
+/// CompletionStatus = AwaitingDeliverer / AwaitingDeliveryRequester,
+/// а AwaitingParty вказує, чиє підтвердження ще потрібне.
+/// </summary>
+public sealed record DeliveryCompletionResponse(
+    long DealId,
+    string CompletionStatus,
+    string DealStatus,
+    bool IsCompleted,
+    DateTime? CompletedAtUtc,
+    CompletionPartyConfirmation Deliverer,
+    CompletionPartyConfirmation DeliveryRequester,
+    string? AwaitingParty,
+    string? MyParty,
+    bool? WasRecorded = null);

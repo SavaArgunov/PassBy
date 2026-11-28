@@ -36,7 +36,8 @@ public sealed class DealExceptionFilter : IExceptionFilter
 public sealed class DealsController(
     DealService deals,
     DealConfirmationService confirmations,
-    DeliveryStageService stages) : ControllerBase
+    DeliveryStageService stages,
+    DeliveryCompletionService completions) : ControllerBase
 {
     private long UserId =>
         long.Parse(User.FindFirstValue(JwtRegisteredClaimNames.Sub)!, CultureInfo.InvariantCulture);
@@ -118,6 +119,57 @@ public sealed class DealsController(
             UserId, dealId, request.Stage, request.ProblemReason, request.PickupCode, cancellationToken);
         return ToStageChange(change);
     }
+
+    /// <summary>Стан завершення доставки: підтвердження кожної сторони та час завершення.</summary>
+    [HttpGet("{dealId:long:min(1)}/completion")]
+    public async Task<DeliveryCompletionResponse> GetCompletion(long dealId, CancellationToken cancellationToken)
+    {
+        var completion = await completions.GetAsync(UserId, dealId, cancellationToken);
+        var deal = await deals.GetRequiredAsync(UserId, dealId, cancellationToken);
+        return ToCompletion(completion, MyCompletionParty(deal), wasRecorded: null);
+    }
+
+    /// <summary>
+    /// Підтвердження вручення посилки стороною угоди. Доставка завершується лише
+    /// після підтвердження обох сторін; повторне підтвердження нічого не змінює.
+    /// </summary>
+    [HttpPost("{dealId:long:min(1)}/completion")]
+    public async Task<DeliveryCompletionResponse> ConfirmCompletion(
+        long dealId, ConfirmDeliveryCompletionRequest request, CancellationToken cancellationToken)
+    {
+        var result = await completions.ConfirmAsync(UserId, dealId, request.DeliveryCode, cancellationToken);
+        return ToCompletion(result.Completion, result.Party, result.WasRecorded);
+    }
+
+    private string? MyCompletionParty(DealResponse deal) =>
+        deal.Participants.DelivererUserId == UserId ? DealParticipantRoles.Deliverer
+        : deal.Participants.DeliveryRequesterUserId == UserId || deal.Participants.ReceiverUserId == UserId
+            ? DealParticipantRoles.DeliveryRequester
+        : null;
+
+    private static DeliveryCompletionResponse ToCompletion(
+        DealDeliveryCompletion completion, string? myParty, bool? wasRecorded) => new(
+        completion.CollaborativeDealId,
+        completion.CompletionStatusCode,
+        completion.DealExecutionStatusCode,
+        completion.IsCompleted,
+        completion.CompletedAtUtc,
+        new CompletionPartyConfirmation(
+            completion.DelivererConfirmedAtUtc is not null,
+            completion.DelivererConfirmedByUserId,
+            completion.DelivererConfirmedAtUtc),
+        new CompletionPartyConfirmation(
+            completion.DeliveryRequesterConfirmedAtUtc is not null,
+            completion.DeliveryRequesterConfirmedByUserId,
+            completion.DeliveryRequesterConfirmedAtUtc),
+        completion.CompletionStatusCode switch
+        {
+            DeliveryCompletionStatuses.AwaitingDeliverer => DealParticipantRoles.Deliverer,
+            DeliveryCompletionStatuses.AwaitingDeliveryRequester => DealParticipantRoles.DeliveryRequester,
+            _ => null
+        },
+        myParty,
+        wasRecorded);
 
     private static DeliveryStageChangeResponse ToStageChange(DealDeliveryStageHistory change) => new(
         change.DealDeliveryStageChangeId,

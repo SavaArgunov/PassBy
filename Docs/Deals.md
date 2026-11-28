@@ -73,6 +73,8 @@ sqlcmd -S <server> -d PassBy -I -b -i Database/PassBy_Migration_2026-11-28_01_De
 | GET | `/api/deals/{id}/stage` | учасник | Поточний етап доставки |
 | GET | `/api/deals/{id}/stage/history` | учасник | Історія змін етапів |
 | POST | `/api/deals/{id}/stage` | учасник (див. правила) | Змінити етап |
+| GET | `/api/deals/{id}/completion` | учасник | Стан завершення доставки |
+| POST | `/api/deals/{id}/completion` | кур'єр, замовник або отримувач | Підтвердити вручення |
 
 ```json
 POST /api/deals
@@ -215,3 +217,46 @@ POST /api/deals/7/stage
 
 `ConfirmDealDelivery` для backend заборонено. Угоди, доставлені до міграції,
 отримують відновлений етап `Delivered` без підтверджень сторін (вони невідомі).
+
+### API завершення доставки
+
+```json
+POST /api/deals/7/completion
+{ "deliveryCode": "R4TN-8WQE" }        // лише кур'єр; замовник/отримувач надсилає {}
+
+200 OK
+{
+  "dealId": 7, "completionStatus": "AwaitingDeliveryRequester", "dealStatus": "InTransit",
+  "isCompleted": false, "completedAtUtc": null,
+  "deliverer":         { "confirmed": true,  "confirmedByUserId": 3, "confirmedAtUtc": "2026-11-28T19:02:11Z" },
+  "deliveryRequester": { "confirmed": false, "confirmedByUserId": null, "confirmedAtUtc": null },
+  "awaitingParty": "DeliveryRequester", "myParty": "Deliverer", "wasRecorded": true
+}
+```
+
+`completionStatus`: `NotConfirmed`, `AwaitingDeliverer`, `AwaitingDeliveryRequester`
+(підтвердила лише одна сторона, `awaitingParty` вказує, чиє підтвердження ще потрібне),
+`Completed` (обидві сторони підтвердили, етап `Delivered`, угода `AwaitingPayout`).
+
+| Ситуація | Відповідь |
+|---|---|
+| Повторне підтвердження або доставку вже завершено | 200, `wasRecorded: false` |
+| Кур'єр без коду вручення або з неправильним кодом | 400 `invalid_delivery_code` |
+| Відправник, що є третьою особою | 403 `completion_party_only` |
+| Сторонній користувач | 404 `deal_not_found` |
+| Посилку ще не забрали | 409 `not_picked_up` / `deal_not_in_delivery` |
+| Активна проблема | 409 `problem_not_resolved` |
+| Паралельна зміна тієї ж угоди | 409 `deal_busy` (повторіть запит) |
+
+## Обмеження та подальші кроки
+
+* Виплата винагороди (`AwaitingPayout → Fulfilled`, `CompleteCollaborativeDeal`) не реалізована.
+* Кількість спроб введення коду не обмежена: 8 символів з 31-символьного алфавіту
+  (~8·10¹¹ варіантів), але rate limiting варто додати разом з іншими захистами API.
+* Скасувати вже погоджену угоду неможливо: `TR_CollaborativeDeal_ImmutableFinalStates`
+  дозволяє `Failed` лише з `Draft`. Це правило наявної схеми.
+* API для замовлень замовника та взаємодій (`InteractionContext`) ще немає. Взаємодію
+  до стану `Mutual` поки доводять процедури БД напряму.
+* Локальна БД з Docker працює без `READ_COMMITTED_SNAPSHOT` (в Azure SQL він
+  увімкнений за замовчуванням), тому під навантаженням можливі deadlock'и.
+  Читання після них повторюються, а процедури повертають 409 `deal_busy`.
