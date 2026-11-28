@@ -42,10 +42,10 @@ public sealed class DeliveryStageService(
         _ = await deals.FindVisibleAsync(userId, dealId, cancellationToken)
             ?? throw new DealException(DealErrors.DealNotFound);
 
-        return await db.DealDeliveryStageHistory.AsNoTracking()
+        return await DealService.ReadAsync(() => db.DealDeliveryStageHistory.AsNoTracking()
             .Where(x => x.CollaborativeDealId == dealId)
             .OrderBy(x => x.StageSequence)
-            .ToListAsync(cancellationToken);
+            .ToListAsync(cancellationToken));
     }
 
     /// <summary>Поточний етап або null, якщо посилку ще не передано кур'єру.</summary>
@@ -55,9 +55,9 @@ public sealed class DeliveryStageService(
         var deal = await deals.FindVisibleAsync(userId, dealId, cancellationToken)
             ?? throw new DealException(DealErrors.DealNotFound);
 
-        var current = await db.DealDeliveryStageHistory.AsNoTracking()
+        var current = await DealService.ReadAsync(() => db.DealDeliveryStageHistory.AsNoTracking()
             .Where(x => x.CollaborativeDealId == dealId && x.IsCurrent)
-            .SingleOrDefaultAsync(cancellationToken);
+            .SingleOrDefaultAsync(cancellationToken));
 
         return (deal, current);
     }
@@ -99,7 +99,7 @@ public sealed class DeliveryStageService(
             reader => reader.GetInt64(reader.GetOrdinal("dealDeliveryStageChangeId")),
             cancellationToken));
 
-        return await db.DealDeliveryStageHistory.AsNoTracking()
-            .SingleAsync(x => x.DealDeliveryStageChangeId == changeId, cancellationToken);
+        return await DealService.ReadAsync(() => db.DealDeliveryStageHistory.AsNoTracking()
+            .SingleAsync(x => x.DealDeliveryStageChangeId == changeId, cancellationToken));
     }
 }

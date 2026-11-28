@@ -69,10 +69,10 @@ public sealed class DealService(AppDbContext db)
             query = query.Where(x => x.IsActive == active.Value);
         }
 
-        var deals = await query
+        var deals = await ReadAsync(() => query
             .OrderByDescending(x => x.CreatedAtUtc)
             .ThenByDescending(x => x.CollaborativeDealId)
-            .ToListAsync(cancellationToken);
+            .ToListAsync(cancellationToken));
 
         return deals.Select(x => ToResponse(x, userId)).ToList();
     }
@@ -130,7 +130,7 @@ public sealed class DealService(AppDbContext db)
 
     internal Task<CollaborativeDealDetails?> FindVisibleAsync(
         long userId, long dealId, CancellationToken cancellationToken) =>
-        VisibleTo(userId).SingleOrDefaultAsync(x => x.CollaborativeDealId == dealId, cancellationToken);
+        ReadAsync(() => VisibleTo(userId).SingleOrDefaultAsync(x => x.CollaborativeDealId == dealId, cancellationToken));
 
     /// <summary>
     /// Угода, яку користувач може змінювати: він кур'єр або замовник.
@@ -152,6 +152,26 @@ public sealed class DealService(AppDbContext db)
         long userId, long dealId, CancellationToken cancellationToken) =>
         await GetAsync(userId, dealId, cancellationToken)
         ?? throw new DealException(DealErrors.DealNotFound);
+
+    /// <summary>
+    /// Читання, яке повторюється, якщо SQL Server обрав його жертвою deadlock (1205).
+    /// Без READ_COMMITTED_SNAPSHOT читання представлень угоди конкурує з процедурами,
+    /// що щойно змінили угоду; втрачати через це вже збережений результат не можна.
+    /// </summary>
+    internal static async Task<T> ReadAsync<T>(Func<Task<T>> read)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await read();
+            }
+            catch (SqlException ex) when (ex.Number == 1205 && attempt < 3)
+            {
+                await Task.Delay(50 * attempt);
+            }
+        }
+    }
 
     /// <summary>Виконує дію над БД, перетворюючи відомі помилки процедур на DealException.</summary>
     internal static async Task<T> RunAsync<T>(Func<Task<T>> action)

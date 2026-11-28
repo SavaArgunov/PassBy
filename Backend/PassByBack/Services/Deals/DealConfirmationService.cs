@@ -128,14 +128,14 @@ public sealed class DealConfirmationService(
 
     internal async Task<StoredDealCodes> GetStoredCodesAsync(long dealId, CancellationToken cancellationToken)
     {
-        var rows = await db.Database
+        var rows = await DealService.ReadAsync(() => db.Database
             .SqlQuery<StoredDealCodes>($"""
                 SELECT pickupConfirmationTokenEncrypted AS Pickup,
                        deliveryConfirmationTokenEncrypted AS Delivery
                 FROM dbo.CollaborativeDeal
                 WHERE collaborativeDealId = {dealId}
                 """)
-            .ToListAsync(cancellationToken);
+            .ToListAsync(cancellationToken));
 
         return rows.Count == 1 ? rows[0] : throw new DealException(DealErrors.DealNotFound);
     }
@@ -191,14 +191,14 @@ public sealed class DealConfirmationService(
 
     private async Task<DateTime?> GetLastDraftStartAsync(long dealId, CancellationToken cancellationToken)
     {
-        var value = await db.Database
+        var value = await DealService.ReadAsync(() => db.Database
             .SqlQuery<DateTime?>($"""
                 SELECT MAX(validFrom) AS [Value]
                 FROM dbo.CollaborativeDealHistory
                 WHERE collaborativeDealId = {dealId}
                   AND dealExecutionStatusCode = 'Draft'
                 """)
-            .SingleAsync(cancellationToken);
+            .SingleAsync(cancellationToken));
 
         return value is null ? null : DateTime.SpecifyKind(value.Value, DateTimeKind.Utc);
     }

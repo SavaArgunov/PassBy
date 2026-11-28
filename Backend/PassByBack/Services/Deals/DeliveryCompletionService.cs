@@ -74,6 +74,6 @@ public sealed class DeliveryCompletionService(
     }
 
     private Task<DealDeliveryCompletion> ReadAsync(long dealId, CancellationToken cancellationToken) =>
-        db.DealDeliveryCompletion.AsNoTracking()
-            .SingleAsync(x => x.CollaborativeDealId == dealId, cancellationToken);
+        DealService.ReadAsync(() => db.DealDeliveryCompletion.AsNoTracking()
+            .SingleAsync(x => x.CollaborativeDealId == dealId, cancellationToken));
 }
