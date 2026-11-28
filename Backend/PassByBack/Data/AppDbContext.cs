@@ -35,6 +35,10 @@ public class AppDbContext : DbContext
 
         modelBuilder.Entity<UserAccount>(entity =>
         {
+            // Тригер з міграції 2026-11-25 створює UserSettings.
+            // EF не повинен використовувати OUTPUT без INTO для таблиці з тригером.
+            entity.ToTable(table => table.HasTrigger("TR_UserAccount_CreateUserSettings"));
+
             entity.HasKey(x => x.UserId);
 
             entity.HasIndex(x => x.EmailAddress)
