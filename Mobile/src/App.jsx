@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import Orders from './Orders.jsx'
+import CourierSearch from './features/courier-search/CourierSearch.jsx'
+
+const courierSearchDemoEnabled = import.meta.env.DEV || import.meta.env.VITE_COURIER_SEARCH_DEMO === 'true'
 
 const sampleOrders = [
   { id: 'PB-1048', from: 'Київ', to: 'Львів', route: 'Київ → Львів', item: 'Документи', size: '0,5 кг', price: 250, courier: 'Марко', time: 'Сьогодні, 14:30', ownerType: 'sender' },
@@ -264,12 +267,12 @@ function Profile({ account, progress, onBack, open, onLogout, onToast, onRoleCha
   </main>
 }
 
-function Search({ onBack, toast, onSearchResults }) {
-  const [side, setSide] = useState('sender')
+function Search({ onBack, toast, onSearchResults, onSenderMode }) {
+  const [side] = useState('courier')
   const [orderId, setOrderId] = useState(sampleOrders[0].id)
   const order = sampleOrders.find(item => item.id === orderId) || sampleOrders[0]
   return <main className="screen form-screen search-screen"><PageHeader title="Пошук" back={onBack} backIcon="/figma-assets/search-icon.svg" />
-    <div className="segmented"><button className={side === 'sender' ? 'selected' : ''} onClick={() => setSide('sender')}>Замовник</button><button className={side === 'courier' ? 'selected' : ''} onClick={() => setSide('courier')}>Кур’єр</button></div>
+    <div className="segmented"><button className={side === 'sender' ? 'selected' : ''} onClick={onSenderMode}>Замовник</button><button className={side === 'courier' ? 'selected' : ''}>Кур’єр</button></div>
     <label className="field search-order-select"><span>Моє замовлення</span><select value={orderId} onChange={e => setOrderId(e.target.value)}>{sampleOrders.map(item => <option key={item.id} value={item.id}>{item.id} · {item.route}</option>)}</select></label>
     <section className="hint-card search-intro"><b>{side === 'sender' ? 'Пошук за замовленням' : 'Пошук поїздки'}</b><p>{side === 'sender' ? 'Використаємо маршрут і параметри посилки з вашого існуючого замовлення.' : 'Знайдемо замовників, яким підходить ваш маршрут.'}</p></section>
     <section className="search-order-card"><span className="eyebrow">МОЄ ЗАМОВЛЕННЯ</span><h2>{order.route}</h2><small>Посилка</small><b>{order.item === 'Документи' ? 'Ноутбук MacBook Pro 16' : order.item}</b><div className="package-size"><small>Вага та габарити</small><b>{order.size === '0,5 кг' ? '2,5 кг · 40 × 30 × 10 см' : `${order.size} · 30 × 20 × 10 см`}</b></div><div className="search-place"><small>Звідки</small><b>{order.from}{order.from === 'Київ' ? ', Вокзальна пл., 1' : ''}</b></div><div className="search-place"><small>Куди</small><b>{order.to}{order.to === 'Львів' ? ', пл. Ринок, 1' : ''}</b></div></section>
@@ -278,8 +281,13 @@ function Search({ onBack, toast, onSearchResults }) {
   </main>
 }
 
+const searchUi = { Brand, PageHeader, Footer, Button, Field }
+
 export default function App() {
-  const [screen, setScreen] = useState('intro')
+  const [searchDemo, setSearchDemo] = useState(() => courierSearchDemoEnabled && new URLSearchParams(window.location.search).get('demo') === 'courier-search')
+  const [screen, setScreen] = useState(() => courierSearchDemoEnabled && new URLSearchParams(window.location.search).get('demo') === 'courier-search' ? 'search' : 'intro')
+  const [searchSide, setSearchSide] = useState('sender')
+  const [returnToSearch, setReturnToSearch] = useState(false)
   const [authMode, setAuthMode] = useState('register')
   const [account, setAccount] = useState(null)
   const [loginEmail, setLoginEmail] = useState('')
@@ -336,14 +344,14 @@ export default function App() {
       <Orders
         key={`${screen}-${account?.email}`}
         account={account}
-        initialRole={progress.role || 'sender'}
+        initialRole={returnToSearch ? 'sender' : progress.role || 'sender'}
         initialScreen={{
           'my-parcels': 'parcels',
           'my-orders': 'orders',
           'create-parcel': 'parcel-form',
           'create-order': 'order-form'
         }[screen]}
-        onBack={goHome}
+        onBack={() => { if (returnToSearch) { setReturnToSearch(false); setScreen('search') } else goHome() }}
       />
     </div>
   )
@@ -356,6 +364,8 @@ export default function App() {
   else if (screen === 'setup-payment') view = <SetupPayment onBack={goHome} onSave={() => saveProgress({ paymentAdded: true })} />
   else if (screen === 'role') view = <Role current={progress.role} onBack={goHome} onSave={role => saveProgress({ role })} />
   else if (screen === 'profile') view = <Profile account={account || { fullName: 'Ярослав Коваленко', email: 'yaroslav.k@gmail.com', phone: '+380 (67) 123-45-67' }} progress={progress} onBack={goHome} open={open} onLogout={() => { setAccount(null); setProgress(progressEmpty); setScreen('intro') }} onToast={toast} onRoleChange={updateProfileRole} />
-  else if (screen === 'search') view = <Search onBack={goHome} toast={toast} onSearchResults={(items, route) => setSearchResults({ items, route, key: `search-${Date.now()}` })} />
+  else if (screen === 'search') view = searchSide === 'sender'
+    ? <CourierSearch key={`courier-search-${searchDemo}-${account?.email}`} account={account} demo={searchDemo} canDemo={courierSearchDemoEnabled} onDemo={setSearchDemo} onBack={() => account ? goHome() : setScreen('intro')} onCreateOrder={() => { setReturnToSearch(true); setScreen('create-order') }} onCourierMode={() => setSearchSide('courier')} ui={searchUi} />
+    : <Search onBack={goHome} toast={toast} onSenderMode={() => setSearchSide('sender')} onSearchResults={(items, route) => setSearchResults({ items, route, key: `search-${Date.now()}` })} />
   return <div className="app-shell">{view}{toastText && <div className="toast" role="status">{toastText}</div>}</div>
 }
