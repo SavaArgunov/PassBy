@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import AgreementExperience from './features/agreement/AgreementExperience.jsx'
+import Orders from './Orders.jsx'
 
 const agreementDemoEnabled = import.meta.env.DEV || import.meta.env.VITE_AGREEMENT_DEMO === 'true'
 
@@ -217,7 +218,7 @@ function Home({ account, progress, open, onProfile, onOrder, toast, searchResult
       {listedOrders.slice(0, visibleCount).map((order, i) => <article className="order-card" key={order.id} onClick={() => onOrder(order)}><span className="location-icon"><img src={`/figma-assets/home-ready-imgPin${i % 3 || ''}.svg`} alt="" /></span><div>{!registeredHome && <span className={`order-type-badge ${order.ownerType}`}>{order.ownerType === 'courier' ? 'Кур’єр' : 'Замовник'}</span>}<b>{order.route}</b><small>{order.item} · {order.size}</small><button className="pill-button" onClick={e => { e.stopPropagation(); onOrder(order) }}>{registeredHome ? 'Доставити' : 'Переглянути деталі'}</button></div><strong>{order.price} ₴</strong></article>)}
       {visibleCount < listedOrders.length && <button className="show-more-button" onClick={() => setVisibleCount(count => Math.min(count + 10, listedOrders.length))}>Показати ще <span>+10</span></button>}
     </section>
-    {registeredHome ? <div className="home-actions"><Button kind="outline" onClick={() => toast('Створення посилки буде доступне після підключення сервера.')}><img className="home-action-icon" src="/figma-assets/home-ready-img1.svg" alt="" />+ Посилка</Button><Button onClick={() => toast('Створення замовлення буде доступне після підключення сервера.')}>+ Замовлення</Button></div> : <Button className="wide" onClick={() => progress.role ? toast('Створення відправлення доступне після підключення сервера.') : toast('Для виконання дії підтвердіть роль.')}>＋ Створити відправлення</Button>}
+    {registeredHome ? <div className="home-actions"><Button kind="outline" onClick={() => open('my-parcels')}><img className="home-action-icon" src="/figma-assets/home-ready-img1.svg" alt="" />+ Посилка</Button><Button onClick={() => open('my-orders')}>+ Замовлення</Button></div> : <Button className="wide" onClick={() => progress.role ? toast('Створення відправлення доступне після підключення сервера.') : toast('Для виконання дії підтвердіть роль.')}>＋ Створити відправлення</Button>}
     <Footer text="PassBy · З’єднуємо відправників і тих, кому зручно доставити дорогою" />
   </main>
 }
@@ -335,6 +336,18 @@ export default function App() {
   function login(email, passwordHash, setError) { const stored = saved(`passby-account:${email}`, null); if (!stored) return setError('Акаунт не знайдено. Спочатку створіть його.'); if (stored.passwordHash !== passwordHash) return setError('Неправильний пароль. Спробуйте ще раз.'); setRegistrationNotice(false); enter(stored) }
   let view
   if (agreementDemoEnabled && screen.startsWith('agreement-')) view = <AgreementExperience screen={screen} navigate={setScreen} onExit={() => setScreen(account ? (isSetupComplete(progress) ? 'registered-home' : 'home') : 'intro')} ui={agreementUi} toast={toast} />
+  else if (['my-parcels', 'my-orders', 'create-parcel', 'create-order'].includes(screen)) view = <Orders
+    key={`${screen}-${account?.email}`}
+    account={account}
+    initialRole={progress.role || 'sender'}
+    initialScreen={{
+      'my-parcels': 'parcels',
+      'my-orders': 'orders',
+      'create-parcel': 'parcel-form',
+      'create-order': 'order-form'
+    }[screen]}
+    onBack={goHome}
+  />
   else if (screen === 'intro') view = <Intro onRegister={() => { setAuthMode('register'); setScreen('auth') }} onLogin={() => { setAuthMode('login'); setScreen('auth') }} />
   else if (screen === 'auth') view = <Auth mode={authMode} setMode={setAuthMode} onBack={() => setScreen('intro')} onRegister={info => { setPending(info); setScreen('confirmation') }} onLogin={login} initialEmail={loginEmail} registrationNotice={registrationNotice} />
   else if (screen === 'confirmation') view = <Confirmation phone={pending?.phone} onBack={() => setScreen('auth')} onConfirm={() => { const verified = { ...pending, phoneVerified: true }; localStorage.setItem(`passby-account:${verified.email}`, JSON.stringify(verified)); localStorage.setItem(`passby-progress:${verified.email}`, JSON.stringify(progressEmpty)); setLoginEmail(verified.email); setRegistrationNotice(true); setPending(null); setAccount(null); setProgress({ ...progressEmpty }); setAuthMode('login'); setScreen('auth') }} />
