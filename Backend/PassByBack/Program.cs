@@ -26,6 +26,7 @@ Console.WriteLine(
 
 builder.Services.AddControllers();
 
+builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
 
@@ -164,7 +165,8 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
-if (app.Environment.IsDevelopment())
+if (app.Environment.IsDevelopment() ||
+    builder.Configuration["VERCEL_ENV"] == "preview")
 {
     app.UseSwagger();
     app.UseSwaggerUI();
