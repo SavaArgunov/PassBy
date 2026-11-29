@@ -21,6 +21,12 @@ public class AppDbContext : DbContext
         => Set<DelivererIntent>();
     public DbSet<DelivererIntentDetails> DelivererIntentDetails
         => Set<DelivererIntentDetails>();
+    public DbSet<CollaborativeDealDetails> CollaborativeDealDetails
+        => Set<CollaborativeDealDetails>();
+    public DbSet<DealDeliveryStageHistory> DealDeliveryStageHistory
+        => Set<DealDeliveryStageHistory>();
+    public DbSet<DealDeliveryCompletion> DealDeliveryCompletion
+        => Set<DealDeliveryCompletion>();
 
     public DbSet<VerificationProvider> VerificationProviders => Set<VerificationProvider>();
     public DbSet<VerificationOutcome> VerificationOutcomes => Set<VerificationOutcome>();
@@ -35,6 +41,10 @@ public class AppDbContext : DbContext
 
         modelBuilder.Entity<UserAccount>(entity =>
         {
+            // Тригер з міграції 2026-11-25 створює UserSettings.
+            // EF не повинен використовувати OUTPUT без INTO для таблиці з тригером.
+            entity.ToTable(table => table.HasTrigger("TR_UserAccount_CreateUserSettings"));
+
             entity.HasKey(x => x.UserId);
 
             entity.HasIndex(x => x.EmailAddress)
