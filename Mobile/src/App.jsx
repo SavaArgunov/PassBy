@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import Orders from './Orders.jsx'
 import CourierSearch from './features/courier-search/CourierSearch.jsx'
+import { apiClient, authSession } from './api/runtime.js'
+import { HttpError } from './api/httpClient.js'
 
 const courierSearchDemoEnabled = import.meta.env.DEV || import.meta.env.VITE_COURIER_SEARCH_DEMO === 'true'
 
@@ -117,34 +119,44 @@ function Auth({ mode, setMode, onBack, onRegister, onLogin, initialEmail = '', r
   const [phone, setPhone] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const request = useRef(null)
+  useEffect(() => () => request.current?.abort(), [])
   const registering = mode === 'register'
   async function submit(e) {
     e.preventDefault()
+    if (busy) return
     setError('')
     const normalizedEmail = email.trim().toLowerCase()
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) return setError('Введіть коректну адресу електронної пошти.')
-    if (password.length < 8) return setError('Пароль має містити щонайменше 8 символів.')
+    if (!password || (registering && password.length < 8)) return setError(registering ? 'Пароль має містити щонайменше 8 символів.' : 'Введіть пароль.')
     if (registering && !phone.trim()) return setError('Введіть номер телефону.')
+    const controller = new AbortController()
+    request.current = controller
+    setBusy(true)
     try {
-      const passwordHash = await passwordDigest(password)
-      registering ? onRegister({ email: normalizedEmail, phone: phone.trim(), passwordHash }) : onLogin(normalizedEmail, passwordHash, setError)
-    } catch {
-      setError('Не вдалося виконати дію. Спробуйте ще раз.')
-    }
+      if (registering) {
+        const passwordHash = await passwordDigest(password)
+        if (!controller.signal.aborted) onRegister({ email: normalizedEmail, phone: phone.trim(), passwordHash })
+      } else await onLogin(normalizedEmail, password, controller.signal)
+    } catch (reason) {
+      if (!controller.signal.aborted) setError(reason instanceof HttpError ? reason.message : 'Не вдалося виконати дію. Спробуйте ще раз.')
+    } finally { if (!controller.signal.aborted) setBusy(false) }
   }
   useEffect(() => { if (initialEmail) setEmail(initialEmail) }, [initialEmail])
   return <main className="screen auth-screen"><PageHeader title={registering ? 'Реєстрація' : 'Вхід'} back={onBack} backLabel="На головну" backIcon={registering ? '/figma-assets/register-icon.svg' : '/figma-assets/login-icon.svg'} />
     <section className="auth-hero"><span className="eyebrow">{registering ? 'НОВИЙ АКАУНТ' : 'ВХІД ДО PASSBY'}</span><h1>{registering ? 'Створити акаунт' : 'З поверненням!'}</h1><p>{registering ? 'Зареєструйтеся, щоб надіслати посилку або доставити її дорогою.' : 'Увійдіть за електронною поштою та паролем.'}</p></section>
-    {!registering && registrationNotice && <p className="success-note" role="status">Номер підтверджено. Увійдіть, щоб продовжити підготовку акаунта.</p>}
+    {!registering && registrationNotice && <p className="success-note" role="status">Локальний профіль створено. Для входу потрібен окремо зареєстрований серверний акаунт.</p>}
+    {registering && <p className="success-note">Ця форма створює локальний демонстраційний профіль. Серверну реєстрацію ще не підключено.</p>}
     <form id="auth-form" className="form-card" onSubmit={submit} noValidate>
-      <div className="segmented"><button type="button" className={!registering ? 'selected' : ''} onClick={() => { setMode('login'); setError('') }}>Вхід</button><button type="button" className={registering ? 'selected' : ''} onClick={() => { setMode('register'); setError('') }}>Реєстрація</button></div>
+      <div className="segmented"><button type="button" disabled={busy} className={!registering ? 'selected' : ''} onClick={() => { setMode('login'); setError('') }}>Вхід</button><button type="button" disabled={busy} className={registering ? 'selected' : ''} onClick={() => { setMode('register'); setError('') }}>Реєстрація</button></div>
       <Field label="Електронна пошта" type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="name@example.com" />
       <Field label="Пароль" type="password" autoComplete={registering ? 'new-password' : 'current-password'} value={password} onChange={e => setPassword(e.target.value)} placeholder="Щонайменше 8 символів" />
       {registering && <Field label="Номер телефону" type="tel" autoComplete="tel" value={phone} onChange={e => setPhone(e.target.value)} placeholder="+380 67 123 45 67" />}
       {error && <p className="error" role="alert">{error}</p>}
     </form>
-    <p className="switch-copy">{registering ? 'Вже маєте акаунт?' : 'Ще не маєте акаунта?'} <button type="button" onClick={() => { setMode(registering ? 'login' : 'register'); setError('') }}>{registering ? 'Увійти' : 'Зареєструватися'}</button></p>
-    <div className="auth-bottom"><Button className="wide" type="submit" form="auth-form">{registering ? 'Зареєструватися' : 'Увійти'} →</Button><Footer /></div>
+    <p className="switch-copy">{registering ? 'Вже маєте акаунт?' : 'Ще не маєте акаунта?'} <button type="button" disabled={busy} onClick={() => { setMode(registering ? 'login' : 'register'); setError('') }}>{registering ? 'Увійти' : 'Зареєструватися'}</button></p>
+    <div className="auth-bottom"><Button className="wide" type="submit" form="auth-form" disabled={busy}>{busy ? 'Зачекайте…' : registering ? 'Зареєструватися →' : 'Увійти →'}</Button><Footer /></div>
   </main>
 }
 
@@ -336,7 +348,13 @@ export default function App() {
     setProgress(next)
     if (account?.email) localStorage.setItem(`passby-progress:${account.email}`, JSON.stringify(next))
   }
-  function login(email, passwordHash, setError) { const stored = saved(`passby-account:${email}`, null); if (!stored) return setError('Акаунт не знайдено. Спочатку створіть його.'); if (stored.passwordHash !== passwordHash) return setError('Неправильний пароль. Спробуйте ще раз.'); setRegistrationNotice(false); enter(stored) }
+  async function login(email, password, signal) {
+    const identity = await authSession.login(apiClient, email, password, { signal })
+    signal.throwIfAborted()
+    const stored = saved(`passby-account:${identity.email}`, null)
+    setRegistrationNotice(false)
+    enter({ email: identity.email, fullName: stored?.fullName || identity.email, phone: stored?.phone || '' })
+  }
   let view
   if (['my-parcels', 'my-orders', 'create-parcel', 'create-order'].includes(screen)) {
   return (
@@ -363,9 +381,9 @@ export default function App() {
   else if (screen === 'verification') view = <Verification account={account || { fullName: 'Користувач' }} progress={progress} onBack={goHome} onUpdate={saveProgress} />
   else if (screen === 'setup-payment') view = <SetupPayment onBack={goHome} onSave={() => saveProgress({ paymentAdded: true })} />
   else if (screen === 'role') view = <Role current={progress.role} onBack={goHome} onSave={role => saveProgress({ role })} />
-  else if (screen === 'profile') view = <Profile account={account || { fullName: 'Ярослав Коваленко', email: 'yaroslav.k@gmail.com', phone: '+380 (67) 123-45-67' }} progress={progress} onBack={goHome} open={open} onLogout={() => { setAccount(null); setProgress(progressEmpty); setScreen('intro') }} onToast={toast} onRoleChange={updateProfileRole} />
+  else if (screen === 'profile') view = <Profile account={account || { fullName: 'Ярослав Коваленко', email: 'yaroslav.k@gmail.com', phone: '+380 (67) 123-45-67' }} progress={progress} onBack={goHome} open={open} onLogout={() => { authSession.clear(); setAccount(null); setProgress(progressEmpty); setScreen('intro') }} onToast={toast} onRoleChange={updateProfileRole} />
   else if (screen === 'search') view = searchSide === 'sender'
-    ? <CourierSearch key={`courier-search-${searchDemo}-${account?.email}`} account={account} demo={searchDemo} canDemo={courierSearchDemoEnabled} onDemo={setSearchDemo} onBack={() => account ? goHome() : setScreen('intro')} onCreateOrder={() => { setReturnToSearch(true); setScreen('create-order') }} onCourierMode={() => setSearchSide('courier')} ui={searchUi} />
+    ? <CourierSearch key={`courier-search-${searchDemo}-${account?.email}`} account={account} demo={searchDemo} canDemo={courierSearchDemoEnabled} onDemo={setSearchDemo} onBack={() => account ? goHome() : setScreen('intro')} onCreateOrder={() => { setReturnToSearch(true); setScreen('create-order') }} onCourierMode={() => setSearchSide('courier')} onSignIn={() => { setAuthMode('login'); setScreen('auth') }} ui={searchUi} />
     : <Search onBack={goHome} toast={toast} onSenderMode={() => setSearchSide('sender')} onSearchResults={(items, route) => setSearchResults({ items, route, key: `search-${Date.now()}` })} />
   return <div className="app-shell">{view}{toastText && <div className="toast" role="status">{toastText}</div>}</div>
 }

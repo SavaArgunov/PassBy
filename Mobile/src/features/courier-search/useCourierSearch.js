@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { buildCriteria, SearchError } from './searchModel.js'
 import { filterCouriers } from './searchPredicates.js'
+import { HttpError } from '../../api/httpClient.js'
 
 export function useCourierSearch(repository, context, filters, scenario, { mode = 'order', ownerId = context?.ownerId } = {}) {
   const [result, setResult] = useState({ status: 'idle', items: [], message: '' })
@@ -25,14 +26,16 @@ export function useCourierSearch(repository, context, filters, scenario, { mode 
     catch (reason) { setResult({ status: 'error', items: [], message: reason.message }); return }
     setResult({ status: 'loading', items: [], message: '' })
     try {
-      const data = await repository.getAll({ signal: abort.signal, scenario })
+      const data = await repository.getAll({ signal: abort.signal, scenario, criteria, onProgress: progress => {
+        if (request === activeRequest.current && !abort.signal.aborted) setResult({ status: 'loading', items: [], message: '', progress })
+      } })
       if (request !== activeRequest.current || abort.signal.aborted) return
       if (!data.complete) throw new SearchError('Завантажено лише частину пропозицій. Повний пошук ще недоступний.', 'INCOMPLETE')
       const items = filterCouriers(data.items, criteria)
       setResult({ status: items.length ? 'success' : 'empty', items, message: '' })
     } catch (reason) {
       if (request !== activeRequest.current || abort.signal.aborted) return
-      setResult({ status: 'error', items: [], message: reason instanceof SearchError ? reason.message : 'Не вдалося виконати пошук. Спробуйте ще раз.' })
+      setResult({ status: 'error', items: [], code: reason.code, message: reason instanceof SearchError || reason instanceof HttpError ? reason.message : 'Не вдалося виконати пошук. Спробуйте ще раз.' })
     }
   }
   return { result, search, invalidate }

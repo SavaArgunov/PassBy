@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { formatNumber, formatRange, getEligibleContexts, initialFilters, initialManualFilters } from './searchModel.js'
 import { SORT_OPTIONS, sortCouriers } from './searchSort.js'
-import { createDemoRepository, createLocalRepository, DEMO_ORDERS, DEMO_OWNER } from './services/courierSearchRepository.js'
+import { createDemoRepository, DEMO_ORDERS, DEMO_OWNER } from './services/courierSearchRepository.js'
+import { createApiCourierSearchRepository } from './services/apiCourierSearchRepository.js'
+import { apiClient } from '../../api/runtime.js'
 import { readLocalOrderData } from './services/localOrderReader.js'
 import { useCourierSearch } from './useCourierSearch.js'
 import './courierSearch.css'
@@ -15,14 +17,14 @@ function ResultCard({ offer, now }) {
   const date = offer.departureMs == null ? 'Час не вказано' : new Intl.DateTimeFormat('uk-UA', { dateStyle: 'medium', timeStyle: 'short' }).format(offer.departureMs)
   return <article className="cs-result-card">
     <div className="cs-result-top"><span className="cs-result-avatar" aria-hidden="true">{offer.name?.slice(0, 1) || 'К'}</span><div><h3>{offer.name || 'Кур’єр'}</h3><small>Пропозиція {offer.id}</small></div></div>
-    <h3>{offer.fromLabel} → {offer.toLabel}</h3>
+    <h3>{offer.fromLabel || `${offer.coordinates.from.latitude}, ${offer.coordinates.from.longitude}`} → {offer.toLabel || `${offer.coordinates.to.latitude}, ${offer.coordinates.to.longitude}`}</h3>
     <p className="cs-departure">{date}{offer.departureMs !== null && offer.departureMs < now && <span className="cs-past">Дата минула</span>}</p>
     <div className="cs-capacity"><small>Допустима вага та габарити</small><Capacity capacity={offer.capacity} /></div>
     <div className="cs-reward"><small>Очікувана винагорода без комісії</small><b>{formatRange(offer.reward)}</b></div>
   </article>
 }
 
-export default function CourierSearch({ account, demo = false, canDemo, onDemo, onBack, onCreateOrder, onCourierMode, ui }) {
+export default function CourierSearch({ account, demo = false, canDemo, onDemo, onBack, onCreateOrder, onCourierMode, onSignIn, ui }) {
   const { PageHeader, Footer, Button, Field } = ui
   const ownerId = demo ? DEMO_OWNER : account?.email
   const [data, setData] = useState(null)
@@ -49,7 +51,7 @@ export default function CourierSearch({ account, demo = false, canDemo, onDemo, 
   const { contexts, excluded } = useMemo(() => getEligibleContexts(data || { orders: [], parcels: [] }, ownerId), [data, ownerId])
   const context = contexts.find(item => item.id === selectedId) || contexts[0] || null
   useEffect(() => { setOrderFilters(initialFilters(context)) }, [context])
-  const repository = useMemo(() => demo ? createDemoRepository() : createLocalRepository(() => readLocalOrderData(account?.email), ownerId), [demo, account?.email, ownerId])
+  const repository = useMemo(() => demo ? createDemoRepository() : createApiCourierSearchRepository(apiClient), [demo, account?.email])
   const { result, search, invalidate } = useCourierSearch(repository, manual ? null : context, filters, scenario, { mode, ownerId })
   const now = Date.now()
   const sorted = sortCouriers(result.items, filters.sort, now)
@@ -62,7 +64,7 @@ export default function CourierSearch({ account, demo = false, canDemo, onDemo, 
     <div className="segmented cs-role-switch" aria-label="Напрям пошуку"><button className="selected" aria-pressed="true">Замовник</button><button aria-pressed="false" onClick={onCourierMode}>Кур’єр</button></div>
     <div className="segmented cs-mode-switch" aria-label="Режим пошуку"><button className={!manual ? 'selected' : ''} aria-pressed={!manual} onClick={() => setMode('order')}>За замовленням</button><button className={manual ? 'selected' : ''} aria-pressed={manual} onClick={() => setMode('manual')}>Ручний пошук</button></div>
     {demo ? <aside className="cs-demo"><b>Демонстраційний режим</b><p>Тестові замовлення й пропозиції. Дані вашого акаунта не змінюються.</p><label>Сценарій<select value={scenario} onChange={event => setScenario(event.target.value)}><option value="all">Усі демонстраційні пропозиції</option><option value="empty">Порожня вибірка</option><option value="error">Технічна помилка</option></select></label><button onClick={() => onDemo(false)}>До власних замовлень</button></aside>
-      : <p className="cs-source-note">Локальний пошук. Серверні пропозиції ще не підключено; власні кур’єрські замовлення виключаються.</p>}
+      : <p className="cs-source-note">Пропозиції кур’єрів із сервера. Власні замовлення й посилки зберігаються на цьому пристрої.</p>}
     {!manual && storageError ? <section className="cs-state cs-error" role="alert"><h2>Не вдалося завантажити замовлення</h2><p>{storageError}</p><Button onClick={() => setReload(value => value + 1)}>Спробувати ще раз</Button></section>
       : !manual && !data ? <p role="status">Завантаження замовлень…</p>
         : !manual && !context ? <section className="cs-state"><h2>Немає замовлень для пошуку</h2><p>{!ownerId ? 'Увійдіть, щоб обрати власне замовлення.' : 'Створіть замовлення замовника та вкажіть посилку з вагою й усіма габаритами. Чернетки та відомі недоступні замовлення не використовуються.'}</p>{!!excluded && <p>Недоступних або неповних замовлень: {excluded}.</p>}<Button onClick={ownerId ? onCreateOrder : onBack}>{ownerId ? 'Створити замовлення' : 'До входу'}</Button><button className="cs-demo-link" onClick={() => setMode('manual')}>Перейти до ручного пошуку</button></section>
@@ -95,8 +97,8 @@ export default function CourierSearch({ account, demo = false, canDemo, onDemo, 
             </form>
             <section className="cs-results" aria-labelledby="cs-results-title" aria-busy={busy}>
               {result.status === 'idle' && <p className="cs-help" role="status">Пошук ще не виконувався. Оберіть параметри та натисніть «Знайти кур’єра».</p>}
-              {busy && <p className="cs-loading" role="status">Завантаження пропозицій…</p>}
-              {result.status === 'error' && <div className="cs-state cs-error" role="alert"><h2 id="cs-results-title">Не вдалося виконати пошук</h2><p>{result.message}</p><Button kind="secondary" onClick={search}>Спробувати ще раз</Button></div>}
+              {busy && <p className="cs-loading" role="status">Завантаження пропозицій…{result.progress && ` Отримано: ${result.progress.loaded}; сторінок: ${result.progress.pages}.`}</p>}
+              {result.status === 'error' && <div className="cs-state cs-error" role="alert"><h2 id="cs-results-title">Не вдалося виконати пошук</h2><p>{result.message}</p><Button kind="secondary" onClick={result.code === 'UNAUTHORIZED' ? onSignIn : search}>{result.code === 'UNAUTHORIZED' ? 'Увійти' : 'Спробувати ще раз'}</Button></div>}
               {result.status === 'empty' && <div className="cs-state" role="status"><h2 id="cs-results-title">Кур'єрів не знайдено</h2><p>{manual ? 'За поточними умовами немає відповідних пропозицій. Змініть параметри або скиньте фільтри.' : 'За поточними умовами немає відповідних пропозицій. Змініть дату або додатковий бюджет, скиньте фільтри чи оберіть інше замовлення.'}</p><Button kind="secondary" onClick={reset}>Скинути параметри</Button></div>}
               {result.status === 'success' && <><div className="cs-results-heading"><h2 id="cs-results-title">Знайдено пропозицій: {sorted.length}</h2><small>{repository.label}</small></div>{sorted.slice(0, visibleCount).map(offer => <ResultCard key={offer.id} offer={offer} now={now} />)}{visibleCount < sorted.length && <Button kind="secondary" className="wide" onClick={() => setVisibleCount(value => value + 6)}>Показати ще · {sorted.length - visibleCount}</Button>}</>}
             </section>

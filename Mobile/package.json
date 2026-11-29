@@ -7,7 +7,7 @@
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0",
-    "test:courier-search": "node --test src/features/courier-search/courierSearch.test.js",
+    "test:courier-search": "node --test src/features/courier-search/courierSearch.test.js src/features/courier-search/apiCourierSearch.test.js",
     "android:sync": "npm run build && cap sync android",
     "android:open": "cap open android"
   },
