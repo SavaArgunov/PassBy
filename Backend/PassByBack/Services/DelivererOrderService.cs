@@ -406,15 +406,61 @@ public class DelivererOrderService
         long userId,
         int page,
         int pageSize,
+        DelivererOrderSearchRequest filters,
         CancellationToken cancellationToken = default)
     {
-        var orders = await _db.DelivererIntentDetails
+        var query = _db.DelivererIntentDetails
             .AsNoTracking()
             .Where(x =>
                 x.IsAvailableAsTarget == true &&
-                x.AuthorDelivererUserId != userId)
-            .OrderByDescending(x => x.CreatedAtUtc)
-            .ThenByDescending(x => x.DelivererIntentId)
+                x.AuthorDelivererUserId != userId);
+
+        if (filters.DepartureFrom is { } departureFrom)
+        {
+            var fromUtc = departureFrom.UtcDateTime;
+            query = query.Where(x => x.DepartureTimeAtUtc >= fromUtc);
+        }
+
+        if (filters.DepartureTo is { } departureTo)
+        {
+            var toUtc = departureTo.UtcDateTime;
+            query = query.Where(x => x.DepartureTimeAtUtc <= toUtc);
+        }
+
+        if (filters.Weight is { } weight)
+            query = query.Where(x => x.AvailableMaxWeight == null || x.AvailableMaxWeight >= weight);
+
+        if (filters.Length is { } length)
+            query = query.Where(x => x.AvailableMaxLength == null || x.AvailableMaxLength >= length);
+
+        if (filters.Depth is { } depth)
+            query = query.Where(x => x.AvailableMaxDepth == null || x.AvailableMaxDepth >= depth);
+
+        if (filters.Height is { } height)
+            query = query.Where(x => x.AvailableMaxHeight == null || x.AvailableMaxHeight >= height);
+
+        if (filters.MinReward is { } minReward)
+            query = query.Where(x => x.MaxRewardReceived == null || x.MaxRewardReceived >= minReward);
+
+        if (filters.MaxReward is { } maxReward)
+            query = query.Where(x => x.MinRewardReceived == null || x.MinRewardReceived <= maxReward);
+
+        // Capture once so both groups use the same instant, including in SQL parameters.
+        var nowUtc = DateTime.UtcNow;
+        var ordered = filters.SortBy switch
+        {
+            null => query.OrderByDescending(x => x.CreatedAtUtc),
+            "rewardAsc" => query.OrderBy(x => x.MinRewardReceived == null)
+                .ThenBy(x => x.MinRewardReceived),
+            "rewardDesc" => query.OrderBy(x => x.MinRewardReceived == null)
+                .ThenByDescending(x => x.MinRewardReceived),
+            "departureSoonest" => query.OrderBy(x => x.DepartureTimeAtUtc < nowUtc)
+                .ThenBy(x => x.DepartureTimeAtUtc >= nowUtc ? (DateTime?)x.DepartureTimeAtUtc : null)
+                .ThenByDescending(x => x.DepartureTimeAtUtc < nowUtc ? (DateTime?)x.DepartureTimeAtUtc : null),
+            _ => throw new ArgumentException("Unknown search sort order.", nameof(filters))
+        };
+
+        var orders = await ordered.ThenByDescending(x => x.DelivererIntentId)
             .Skip((page - 1) * pageSize)
             .Take(pageSize + 1)
             .ToListAsync(cancellationToken);

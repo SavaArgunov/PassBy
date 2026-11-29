@@ -26,6 +26,7 @@ Console.WriteLine(
 
 builder.Services.AddControllers();
 
+builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
 
@@ -84,13 +85,31 @@ builder.Services.AddSingleton(DealConfirmationCodes.FromConfiguration(builder.Co
 
 var verificationConnection = builder.Configuration.GetConnectionString("DefaultConnection");
 
-var mockBankEnabled = builder.Environment.IsDevelopment() &&
-    builder.Configuration.GetValue<bool>("Verification:MockBank:Enabled") &&
-    (VerificationSettings.UsesLocalDatabase(verificationConnection) ||
+
+var vercelEnvironment = builder.Configuration["VERCEL_ENV"];
+
+var isVercelPreview = vercelEnvironment == "preview";
+
+var isLocalDevelopment =
+    vercelEnvironment is null &&
+    builder.Environment.IsDevelopment();
+
+var isMockBankDatabaseAllowed =
+    (isLocalDevelopment &&
+     VerificationSettings.UsesLocalDatabase(
+         verificationConnection))
+    ||
+    ((isLocalDevelopment || isVercelPreview) &&
      VerificationSettings.UsesAzureTestDatabase(
          verificationConnection,
          builder.Configuration["Verification:MockBank:AzureTestServer"],
          builder.Configuration["Verification:MockBank:AzureTestDatabase"]));
+
+var mockBankEnabled =
+    builder.Configuration.GetValue<bool>(
+        "Verification:MockBank:Enabled")
+    && isMockBankDatabaseAllowed;
+
 var successValidity = builder.Configuration.GetValue("Verification:SuccessValidity", TimeSpan.FromDays(30));
 if (successValidity <= TimeSpan.Zero)
 {
@@ -146,7 +165,8 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
-if (app.Environment.IsDevelopment())
+if (app.Environment.IsDevelopment() ||
+    builder.Configuration["VERCEL_ENV"] == "preview")
 {
     app.UseSwagger();
     app.UseSwaggerUI();
