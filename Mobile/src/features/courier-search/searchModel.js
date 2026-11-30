@@ -1,3 +1,5 @@
+import { decimalValue, rewardRange } from './serverDecimal.js'
+
 export class SearchError extends Error {
   constructor(message, code = 'VALIDATION') { super(message); this.code = code }
 }
@@ -35,8 +37,9 @@ export function parseLocalDateTime(value) {
   if (!match) throw new SearchError('Вкажіть коректні дату та час.')
   const [year, month, day, hour, minute] = match.slice(1, 6).map(Number)
   const second = Number(match[6] || 0)
-  const date = new Date(year, month - 1, day, hour, minute, second)
-  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day || date.getHours() !== hour || date.getMinutes() !== minute || date.getSeconds() !== second) {
+  const date = new Date(0)
+  date.setFullYear(year, month - 1, day); date.setHours(hour, minute, second, 0)
+  if (year < 1 || date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day || date.getHours() !== hour || date.getMinutes() !== minute || date.getSeconds() !== second) {
     throw new SearchError('Дата або час не існують у часовому поясі пристрою.')
   }
   return date.getTime()
@@ -46,7 +49,8 @@ export function parseUtcDateTime(value) {
   if (isAbsent(value)) return null
   const parts = typeof value === 'string' && /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/i.exec(value)
   if (!parts) throw new SearchError('Серверний час має містити UTC або часовий зсув.')
-  const calendar = new Date(Date.UTC(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3])))
+  const calendar = new Date(0)
+  calendar.setUTCFullYear(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]))
   if (calendar.getUTCFullYear() !== Number(parts[1]) || calendar.getUTCMonth() !== Number(parts[2]) - 1 || calendar.getUTCDate() !== Number(parts[3]) || Number(parts[4]) > 23 || Number(parts[5]) > 59) throw new SearchError('Некоректна серверна дата.')
   const timestamp = Date.parse(value)
   if (!Number.isFinite(timestamp)) throw new SearchError('Некоректний серверний час відправлення.')
@@ -80,13 +84,13 @@ export function normalizeApiCourier(dto) {
     route: null, coordinates: { from: { latitude: dto.startLatitude, longitude: dto.startLongitude }, to: { latitude: dto.endLatitude, longitude: dto.endLongitude } },
     fromLabel: null, toLabel: null, departureMs: parseUtcDateTime(dto.departureTimeAtUtc),
     capacity: { weight: optionalNumber(dto.availableMaxWeight, { positive: true }), length: optionalNumber(dto.availableMaxLength, { positive: true }), depth: optionalNumber(dto.availableMaxDepth, { positive: true }), height: optionalNumber(dto.availableMaxHeight, { positive: true }) },
-    reward: range(optionalMoney(dto.minRewardReceived), optionalMoney(dto.maxRewardReceived)),
+    reward: rewardRange(dto.minRewardReceived, dto.maxRewardReceived), rewardInUah: true,
     isAvailable: true, // Guaranteed by the documented search endpoint, not inferred from null fields.
     name: null,
   }
 }
 
-export function ownOrderContext(order, parcels, ownerId) {
+export function ownOrderContext(order, parcels, ownerId, { server = false } = {}) {
   if (!order || order.role !== 'sender' || order.status !== 'published'
     || !['public', 'private'].includes(order.visibility)
     || order.isAvailableAsInitiator === false || order.activeDealCount > 0 || order.fulfilledDealCount > 0
@@ -97,19 +101,19 @@ export function ownOrderContext(order, parcels, ownerId) {
   const route = { from: normalizePlace(order.from), to: normalizePlace(order.to) }
   if (!route.from || !route.to) return null
   const packageSize = Object.fromEntries(['weight', 'length', 'width', 'height'].map(key => {
-    const value = optionalNumber(parcel[key], { positive: true })
+    const value = server ? decimalValue(parcel[key], 3, '999999999.999', true) : optionalNumber(parcel[key], { positive: true })
     if (value === null) throw new SearchError('У посилки не вказано вагу або всі габарити.')
     return [key === 'width' ? 'depth' : key, value]
   }))
   return { id: String(order.id), ownerId, order, parcel, route, packageSize,
-    budget: range(optionalMoney(order.minPrice), optionalMoney(order.maxPrice)) }
+    budget: server ? rewardRange(order.minPrice, order.maxPrice) : range(optionalMoney(order.minPrice), optionalMoney(order.maxPrice)) }
 }
 
-export function getEligibleContexts(data, ownerId) {
+export function getEligibleContexts(data, ownerId, options) {
   const contexts = []
   let excluded = 0
   for (const order of data.orders) {
-    try { const context = ownOrderContext(order, data.parcels, ownerId); if (context) contexts.push(context); else if (order?.role === 'sender') excluded += 1 }
+    try { const context = ownOrderContext(order, data.parcels, ownerId, options); if (context) contexts.push(context); else if (order?.role === 'sender') excluded += 1 }
     catch { if (order?.role === 'sender') excluded += 1 }
   }
   return { contexts, excluded }

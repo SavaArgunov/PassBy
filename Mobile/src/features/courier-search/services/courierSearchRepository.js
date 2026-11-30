@@ -1,4 +1,6 @@
 import { normalizeLocalCourier, SearchError } from '../searchModel.js'
+import { filterCouriers } from '../searchPredicates.js'
+import { sortCouriers } from '../searchSort.js'
 
 export const DEMO_OWNER = 'courier-search-demo'
 export const DEMO_ORDERS = {
@@ -53,6 +55,11 @@ function pause(ms, signal) {
 export function createDemoRepository({ now = Date.now, delay = 300 } = {}) {
   return {
     label: 'Демонстраційні пропозиції',
+    async getPage({ signal, scenario = 'all', query, page = 1 } = {}) {
+      const data = await this.getAll({ signal, scenario })
+      const items = sortCouriers(filterCouriers(data.items, query.criteria), query.sort, now())
+      return { items:items.slice((page - 1) * 6, page * 6), page, hasMore:items.length > page * 6, total:items.length }
+    },
     async getAll({ signal, scenario = 'all' } = {}) {
       await pause(delay, signal)
       if (scenario === 'error') throw new SearchError('Не вдалося завантажити пропозиції. Це демонстраційна помилка з’єднання.', 'NETWORK')

@@ -1,5 +1,5 @@
 export class HttpError extends Error {
-  constructor(message, { status = 0, code = 'NETWORK' } = {}) { super(message); this.status = status; this.code = code }
+  constructor(message, { status = 0, code = 'NETWORK', fieldErrors } = {}) { super(message); this.status = status; this.code = code; this.fieldErrors = fieldErrors }
 }
 
 export function createHttpClient({ baseUrl, getToken = () => null, onUnauthorized = () => {}, fetchImpl = globalThis.fetch, timeoutMs = 30000 }) {
@@ -7,7 +7,7 @@ export function createHttpClient({ baseUrl, getToken = () => null, onUnauthorize
   if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) throw new Error('Некоректний API Base URL.')
   base.pathname = `${base.pathname.replace(/\/$/, '')}/`
   return {
-    async request(path, { method = 'GET', body, signal, authenticated = true } = {}) {
+    async request(path, { method = 'GET', body, signal, authenticated = true, parseResponse = response => response.json() } = {}) {
       // Callers supply application-relative paths only; never send JWT to another origin.
       if (!path.startsWith('/') || path.startsWith('//')) throw new Error('Потрібен відносний API-шлях.')
       const url = new URL(path.slice(1), base)
@@ -31,9 +31,18 @@ export function createHttpClient({ baseUrl, getToken = () => null, onUnauthorize
           throw new HttpError(authenticated ? 'Сеанс завершився. Увійдіть повторно.' : 'Неправильна електронна пошта або пароль.', { status: 401, code: 'UNAUTHORIZED' })
         }
         if (response.status === 403) throw new HttpError(authenticated ? 'Немає доступу до пошуку. Потрібна серверна роль DeliveryRequester; зверніться до адміністратора.' : 'Вхід заборонено. Зверніться до адміністратора.', { status: 403, code: 'FORBIDDEN' })
+        if (response.status === 400) {
+          const problem = await response.json().catch(() => null)
+          const fieldErrors = Object.create(null)
+          if (problem?.errors && typeof problem.errors === 'object' && !Array.isArray(problem.errors)) {
+            for (const key of Object.keys(problem.errors)) fieldErrors[key.replace(/^\$\./,'').split('.').at(-1).toLowerCase()] = true
+          }
+          // Field names are a contract; server wording/title/traceId are not UI copy.
+          throw new HttpError('Перевірте параметри пошуку: сервер відхилив запит.', { status:400, code:'VALIDATION', fieldErrors })
+        }
         if (!response.ok) throw new HttpError(`Сервер не зміг виконати запит (${response.status}). Спробуйте ще раз.`, { status: response.status, code: 'HTTP' })
         if (response.status === 204) return null
-        try { return await response.json() } catch { throw new HttpError('Сервер повернув некоректну відповідь.', { code: 'CONTRACT' }) }
+        try { return await parseResponse(response) } catch { throw new HttpError('Сервер повернув некоректну відповідь.', { code: 'CONTRACT' }) }
       } catch (error) {
         if (signal?.aborted) throw new DOMException('Запит скасовано', 'AbortError')
         if (timedOut) throw new HttpError('Час очікування відповіді вичерпано. Спробуйте ще раз.', { code: 'TIMEOUT' })
