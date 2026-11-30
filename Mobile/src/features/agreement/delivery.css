@@ -1,0 +1,350 @@
+/* Delivery stages — SCRUM-52 */
+
+.delivery-stages {
+  padding: 16px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  margin-bottom: 12px;
+}
+
+.delivery-stages h2 {
+  margin: 0 0 16px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.delivery-timeline {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.delivery-stage {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.delivery-stage:first-child {
+  padding-top: 0;
+}
+
+.delivery-stage:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.delivery-stage-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #f1f5f9;
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.delivery-stage.completed .delivery-stage-icon,
+.delivery-stage.current .delivery-stage-icon {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.delivery-stage-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.delivery-stage-content h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.delivery-stage-content p {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #64748b;
+}
+
+.delivery-stage.pending h3 {
+  color: #64748b;
+}
+
+.delivery-stage-status {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 500;
+  color: #64748b;
+}
+
+.delivery-stage.completed .delivery-stage-status {
+  color: #15803d;
+}
+
+.delivery-stage.current .delivery-stage-status {
+  color: #2563eb;
+}
+
+.delivery-stage-date {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.delivery-problem {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.delivery-problem h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.delivery-problem p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+
+/* SCRUM-69: Delivery completion */
+
+.delivery-completion {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.delivery-completion h2,
+.delivery-completion h3 {
+  margin: 0;
+  color: #101828;
+}
+
+.delivery-completion h3 {
+  font-size: 16px;
+}
+
+.delivery-description {
+  margin: 0;
+  color: #64748b;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.delivery-summary {
+  padding: 16px;
+  background: #f5f8fc;
+  border: 1px solid #dce5f0;
+  border-radius: 14px;
+}
+
+.delivery-summary p {
+  margin: 0 0 10px;
+  font-size: 14px;
+  color: #64748b;
+}
+
+.delivery-summary p:last-child {
+  margin-bottom: 0;
+}
+
+.delivery-summary b {
+  color: #101828;
+}
+
+.delivery-confirmations {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.delivery-confirmation {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid #dce5f0;
+  border-radius: 14px;
+  background: #fff;
+  overflow-wrap: anywhere;
+}
+
+.delivery-confirmation b {
+  font-size: 14px;
+  color: #101828;
+}
+
+.delivery-confirmation small {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.delivery-confirmation span {
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.delivery-confirmation.confirmed {
+  background: #ecfdf3;
+  border-color: #86efac;
+}
+
+.delivery-confirmation.confirmed span {
+  color: #15803d;
+}
+
+.delivery-primary-button {
+  width: 100%;
+  min-height: 48px;
+  padding: 14px 16px;
+  border: none;
+  border-radius: 14px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.delivery-primary-button:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.delivery-primary-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.delivery-problem-button {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 16px;
+  border: 1px solid #fecaca;
+  border-radius: 14px;
+  background: transparent;
+  color: #dc2626;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.delivery-problem-button:hover:not(:disabled) {
+  background: #fef2f2;
+}
+
+.delivery-problem-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.delivery-waiting {
+  padding: 16px;
+  border: 1px solid #bfdbfe;
+  border-radius: 14px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.delivery-success {
+  padding: 16px;
+  border: 1px solid #86efac;
+  border-radius: 14px;
+  background: #ecfdf3;
+  color: #15803d;
+}
+
+.delivery-problem {
+  padding: 16px;
+  border: 1px solid #fecaca;
+  border-radius: 14px;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.delivery-success p,
+.delivery-problem p {
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.delivery-problem-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.delivery-problem-form label {
+  font-size: 14px;
+  font-weight: 600;
+  color: #101828;
+}
+
+.delivery-problem-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 110px;
+  padding: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: #fff;
+  color: #101828;
+  font: inherit;
+  resize: vertical;
+}
+
+.delivery-problem-form textarea:focus {
+  outline: 2px solid #93c5fd;
+  border-color: #2563eb;
+}
+
+@media (max-width: 360px) {
+  .delivery-confirmations {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* SCRUM-52: Delivery problem state */
+
+.delivery-stage.problem .delivery-stage-icon {
+  background: #fee2e2;
+  color: #dc2626;
+  border-color: #dc2626;
+}
+
+.delivery-stage.problem .delivery-stage-status {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.delivery-stage.problem .delivery-stage-content h3 {
+  color: #b91c1c;
+}
+
+.delivery-stage.problem .delivery-stage-content p {
+  color: #dc2626;
+}

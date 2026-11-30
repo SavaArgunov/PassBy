@@ -2,6 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { agreementView, financials, money, parseReward, participantRole } from './agreementModel.js'
 import { createMockAgreementService } from './services/mockAgreementService.js'
 import './agreement.css'
+import DeliveryStages from './DeliveryStages.jsx'
+import DeliveryCompletion from './DeliveryCompletion.jsx'
+import SenderConfirmation from './SenderConfirmation.jsx'
+import ReceiverConfirmation from './ReceiverConfirmation.jsx'
+import CourierScanner from './CourierScanner.jsx'
+import './qrConfirmation.css'
 
 const roleLabel = role => role === 'Deliverer' ? 'Кур’єр' : 'Замовник'
 
@@ -156,28 +162,128 @@ function Chat({ state, deal, actorUserId, ui, busy, onBack, onMessage, onEdit, o
 
 function DetailRow({ label, children }) { return <div className="ag-detail-row"><small>{label}</small><b>{children}</b></div> }
 
-function Details({ deal, context, actorUserId, ui, onChat, onOrder, onCancel, busy, onToast }) {
+function Details({ deal, context, actorUserId, ui, onChat, onOrder, onCancel, busy, onToast, onConfirmDelivery, onReportProblem, onOpenSenderQR, onOpenReceiverQR, onScanPickup, }) {
   const { Button, Footer } = ui
   const view = agreementView(deal, context, actorUserId)
   const delivered = ['AwaitingPayout', 'Fulfilled'].includes(deal.dealExecutionStatusCode)
-  const status = view.cancelled ? 'Угоду скасовано' : delivered ? 'Передавання отримувачу підтверджено' : view.handedOver ? 'Посилка в дорозі' : 'Очікується передавання посилки'
+  const status = view.cancelled
+  ? 'Угоду скасовано'
+  : deal.deliveryProblemReason
+    ? 'Проблема з доставкою'
+    : delivered
+      ? 'Передавання отримувачу підтверджено'
+      : view.handedOver
+        ? 'Посилка в дорозі'
+        : 'Очікується передавання посилки'
   return <main className="screen ag-screen ag-details"><header className="ag-details-header"><b className="ag-wordmark">PassBy</b><button onClick={onOrder}>‹ Мої замовлення</button><h1>Деталі угоди</h1></header>
     <section className="ag-panel ag-state-panel"><span className={`ag-badge ${view.cancelled ? 'ag-badge-red' : 'ag-badge-green'}`}>● {view.cancelled ? 'Скасована угода' : deal.dealExecutionStatusCode === 'Fulfilled' ? 'Виконана угода' : 'Активна угода'}</span><h2>{deal.order.from} → {deal.order.to}</h2><p>{status}</p></section>
-    <section className="ag-panel ag-execution"><h2>Виконання угоди</h2><ol>
-      <li><span className={view.isAgreed ? 'done' : ''}>{view.isAgreed ? <Icon name="check" /> : '1'}</span><div><b>Угоду укладено</b><small>{view.isAgreed ? 'Обидві сторони погодили умови' : 'Умови не погоджено'}</small></div></li>
-      <li><span className={view.handedOver ? 'done' : !view.cancelled ? 'current' : ''}>{view.handedOver ? <Icon name="check" /> : '2'}</span><div><b>Передавання посилки</b><small>{view.handedOver ? 'Передавання кур’єру підтверджено' : view.cancelled ? 'Угоду скасовано до передавання' : 'Очікується підтвердження'}</small></div></li>
-      <li><span className={delivered ? 'done' : ''}>{delivered ? <Icon name="check" /> : '3'}</span><div><b>Доставлення посилки</b><small>{delivered ? 'Отримання посилки підтверджено' : view.handedOver ? 'Доставка виконується' : 'Після передавання кур’єру'}</small></div></li>
-    </ol>{!view.cancelled && <div className="ag-stage-note"><b>{view.handedOver ? delivered ? 'Отримання підтверджено' : 'Посилка в дорозі' : 'Передайте посилку кур’єру'}</b><p>{view.handedOver ? 'Відображено відомості поточного стану угоди.' : 'Підтвердження виконується під час зустрічі.'}</p></div>}</section>
+    <DeliveryStages deal={deal} />
+
+    {deal.dealExecutionStatusCode === 'AwaitingHandover' && (
+      <section className="ag-panel qr-agreement-actions">
+
+        {actorUserId === context.sender.userId && (
+          <>
+            <h2>Передача посилки</h2>
+            <p className="qr-description">
+              Покажіть QR-код кур’єру під час передачі посилки.
+            </p>
+
+            <ui.Button
+              disabled={busy}
+              onClick={onOpenSenderQR}
+            >
+              Показати QR-код
+            </ui.Button>
+          </>
+        )}
+
+        {actorUserId === context.deliverer.userId && (
+          <>
+            <h2>Отримання посилки від відправника</h2>
+            <p className="qr-description">
+              Відскануйте QR-код відправника.
+            </p>
+
+            <ui.Button
+              disabled={busy}
+              onClick={onScanPickup}
+            >
+              Сканувати QR-код
+            </ui.Button>
+          </>
+        )}
+
+        {actorUserId === context.deliveryRequester.userId && (
+          <>
+            <h2>Очікування передачі</h2>
+            <p className="qr-description">
+              Відправник має передати посилку кур’єру.
+            </p>
+          </>
+        )}
+
+        {actorUserId === context.receiver.userId && (
+          <>
+            <h2>Очікування посилки</h2>
+            <p className="qr-description">
+              Посилку ще не передано кур’єру.
+            </p>
+          </>
+        )}
+
+      </section>
+    )}
+
+    {deal.dealExecutionStatusCode === 'InTransit' &&
+      !deal.delivererConfirmedAtUtc &&
+      !deal.deliveryProblemReason &&
+      actorUserId === context.receiver.userId && (
+
+      <section className="ag-panel qr-agreement-actions">
+        <h2>Отримання посилки</h2>
+
+        <p className="qr-description">
+          Покажіть QR-код кур’єру після отримання посилки.
+        </p>
+
+        <ui.Button
+          disabled={busy}
+          onClick={onOpenReceiverQR}
+        >
+          Показати QR-код
+        </ui.Button>
+
+      </section>
+    )}
+    <DeliveryCompletion
+  deal={deal}
+  context={context}
+  actorUserId={actorUserId}
+  busy={busy}
+  onConfirm={onConfirmDelivery}
+  onReportProblem={onReportProblem}
+/>
     <section className="ag-panel ag-agreed-terms"><h2>Погоджені умови</h2><DetailRow label="Місце отримання">{deal.order.from}</DetailRow><DetailRow label="Місце доставки">{deal.order.to}</DetailRow><DetailRow label="Посилка"><button className="ag-parcel-link" onClick={() => onToast(`${deal.order.parcel} · ${deal.order.weight}`)}>{deal.order.parcel}<span>›</span></button></DetailRow><Finances rewardKopecks={deal.rewardKopecks} isRequester={participantRole(context, actorUserId) === 'DeliveryRequester'} detailed /><DetailRow label="Призначений відправник">{deal.sender.name}</DetailRow><DetailRow label="Призначений отримувач">{deal.receiver.name}</DetailRow><p className="ag-revision">Замовлення {deal.order.id} · Редакція {deal.termsRevision}</p></section>
     <section className="ag-panel ag-participants"><h2>Учасники угоди</h2>{[context.deliverer, context.deliveryRequester].map(person => <div className="ag-participant" key={person.userId}><span className="ag-avatar">{person.name.slice(0, 1)}</span><div><b>{roleLabel(participantRole(context, person.userId))}</b><small>{person.name}</small></div></div>)}</section>
-    <div className="ag-details-actions"><Button onClick={onChat}>Перейти до чату</Button><Button kind="secondary" onClick={onOrder}>До мого замовлення</Button>{view.canCancel && <Button kind="danger" disabled={busy} onClick={onCancel}>Скасувати угоду</Button>}</div><Footer />
+    <div className="ag-details-actions">{participantRole(context, actorUserId) && (
+  <Button onClick={onChat}>
+    Перейти до чату
+  </Button>
+)}<Button kind="secondary" onClick={onOrder}>До мого замовлення</Button>{view.canCancel && <Button kind="danger" disabled={busy} onClick={onCancel}>Скасувати угоду</Button>}</div><Footer />
   </main>
 }
 
 function DemoTools({ state, actorUserId, onActor, onReset, onHandover, onError, onReload, busy, ui }) {
   const deal = state?.deals.find(item => item.collaborativeDealId === state.currentDealId)
   return <details className="ag-demo-tools"><summary>Демо · угода</summary><div><b>Демонстраційний режим</b><p>Локальні дані. Дії не підтверджують реальну доставку чи оплату.</p><fieldset disabled={busy}>
-    {state && <label>Поточний учасник<select aria-label="Поточний учасник" value={actorUserId} onChange={event => onActor(event.target.value)}><option value={state.context.deliveryRequester.userId}>Замовник</option><option value={state.context.deliverer.userId}>Кур’єр</option></select></label>}
+    {state && <label>Поточний учасник<select aria-label="Поточний учасник" value={actorUserId} onChange={event => onActor(event.target.value)}><option value={state.context.deliveryRequester.userId}>Замовник</option><option value={state.context.deliverer.userId}>Кур’єр</option><option value={state.context.sender.userId}>
+  Відправник
+</option>
+
+<option value={state.context.receiver.userId}>
+  Отримувач
+</option></select></label>}
     <label>Почати сценарій<select aria-label="Почати сценарій" value="" onChange={event => onReset(event.target.value)}><option value="" disabled>Оберіть сценарій…</option><option value="empty">Порожній чат</option><option value="courier">Чернетка кур’єра</option><option value="requester">Чернетка замовника</option><option value="agreed">Укладена угода до передачі</option><option value="handover">Посилку передано кур’єру</option><option value="cancelled">Угоду скасовано</option></select></label>
     <ui.Button kind="secondary" disabled={deal?.dealExecutionStatusCode !== 'AwaitingHandover'} onClick={onHandover}>Імітувати передавання</ui.Button><button onClick={onError}>Помилка наступного запиту</button><button onClick={onReload}>Оновити дані</button>
   </fieldset></div></details>
@@ -227,6 +333,60 @@ export default function AgreementExperience({ screen, navigate, onExit, ui, toas
   }
   function openModal(type) { setError(''); setModal({ type, deal: deal && !(type === 'edit' && deal.dealExecutionStatusCode === 'Failed') ? structuredClone(deal) : null }) }
   function args(snapshot = deal) { return { dealId: snapshot?.collaborativeDealId, actorUserId, expectedTermsRevision: snapshot?.termsRevision } }
+  async function confirmDelivery() {
+    if (actorUserId === state.context.deliverer.userId) {
+      navigate('agreement-scan-delivery')
+      return true
+    }
+
+    return perform(
+      () => service.confirmDelivery(args()),
+      'Завершення доставки підтверджено.'
+    )
+  }
+
+  async function scanPickupCode(code) {
+    const success = await perform(
+      () => service.confirmPickup({
+        ...args(),
+        pickupCode: code,
+      }),
+      'Передачу посилки кур’єру підтверджено.'
+    )
+
+    if (success) {
+      navigate('agreement-details')
+    }
+
+    return success
+  }
+
+  async function scanDeliveryCode(code) {
+    const success = await perform(
+      () => service.confirmDelivery({
+        ...args(),
+        deliveryCode: code,
+      }),
+      'Вручення посилки підтверджено.'
+    )
+
+    if (success) {
+      navigate('agreement-details')
+    }
+
+    return success
+  }
+
+  async function reportDeliveryProblem(reason) {
+    return perform(
+      () => service.reportDeliveryProblem({
+        ...args(),
+        reason,
+      }),
+      'Проблему з доставкою зафіксовано.'
+    )
+  }
+
   async function openDetails() {
     if (await perform(() => service.getDetails(deal.collaborativeDealId, actorUserId))) navigate('agreement-details')
   }
@@ -238,7 +398,75 @@ export default function AgreementExperience({ screen, navigate, onExit, ui, toas
   const view = agreementView(deal, state.context, actorUserId)
   return <div className="ag-feature" aria-busy={busy}>
     {error && !modal && <div className="ag-error-banner" role="alert">{error}<button disabled={busy} onClick={load}>Оновити</button></div>}
-    {screen === 'agreement-details' && deal && !view.draft ? <Details {...{ deal, actorUserId, ui, busy }} context={state.context} onChat={() => navigate('agreement-chat')} onOrder={() => navigate('agreement-order')} onCancel={() => openModal('cancel')} onToast={toast} />
+
+    {screen === 'agreement-sender-confirmation' &&
+      deal?.dealExecutionStatusCode === 'AwaitingHandover' &&
+      actorUserId === state.context.sender.userId ? (
+
+      <SenderConfirmation
+        context={state.context}
+        pickupCode={deal.pickupCode}
+        onBack={() => navigate('agreement-details')}
+        ui={ui}
+      />
+
+    ) : screen === 'agreement-receiver-confirmation' &&
+      deal?.dealExecutionStatusCode === 'InTransit' &&
+      !deal.delivererConfirmedAtUtc &&
+      !deal.deliveryProblemReason &&
+      actorUserId === state.context.receiver.userId ? (
+
+      <ReceiverConfirmation
+        context={state.context}
+        deliveryCode={deal.deliveryCode}
+        onBack={() => navigate('agreement-details')}
+        ui={ui}
+      />
+
+    ) : screen === 'agreement-scan-pickup' &&
+      deal?.dealExecutionStatusCode === 'AwaitingHandover' &&
+      actorUserId === state.context.deliverer.userId ? (
+
+      <CourierScanner
+        key="pickup"
+        mode="pickup"
+        ui={ui}
+        busy={busy}
+        onScan={scanPickupCode}
+        onBack={() => navigate('agreement-details')}
+      />
+
+    ) : screen === 'agreement-scan-delivery' &&
+      deal?.dealExecutionStatusCode === 'InTransit' &&
+      !deal.delivererConfirmedAtUtc &&
+      !deal.deliveryProblemReason &&
+      actorUserId === state.context.deliverer.userId ? (
+
+      <CourierScanner
+        key="delivery"
+        mode="delivery"
+        ui={ui}
+        busy={busy}
+        onScan={scanDeliveryCode}
+        onBack={() => navigate('agreement-details')}
+      />
+
+    ) : screen === 'agreement-details' && deal && !view.draft ?
+ (
+  <Details
+    {...{ deal, actorUserId, ui, busy }}
+    context={state.context}
+    onChat={() => navigate('agreement-chat')}
+    onOrder={() => navigate('agreement-order')}
+    onCancel={() => openModal('cancel')}
+    onToast={toast}
+    onConfirmDelivery={confirmDelivery}
+    onOpenSenderQR={() => navigate('agreement-sender-confirmation')}
+    onOpenReceiverQR={() => navigate('agreement-receiver-confirmation')}
+    onScanPickup={() => navigate('agreement-scan-pickup')}
+    onReportProblem={reportDeliveryProblem}
+  />
+)
       : screen === 'agreement-order' ? <main className="screen ag-screen ag-order"><ui.PageHeader title="Моє замовлення" back={() => navigate('agreement-chat')} /><h1>{state.context.order.from} → {state.context.order.to}</h1><section className="ag-panel"><h2>Замовлення {state.context.order.id}</h2><DetailRow label="Посилка">{state.context.order.parcel} · {state.context.order.weight}</DetailRow><DetailRow label="Призначений відправник">{state.context.sender.name}</DetailRow><DetailRow label="Призначений отримувач">{state.context.receiver.name}</DetailRow></section><p className="ag-help">Демонстраційний контекст замовлення. Повний модуль замовлень розробляється окремо.</p>{deal && !view.draft && <ui.Button onClick={openDetails}>Деталі угоди</ui.Button>}<ui.Button kind="secondary" onClick={() => navigate('agreement-chat')}>Перейти до чату</ui.Button><ui.Button kind="secondary" onClick={onExit}>До PassBy</ui.Button></main>
         : <Chat {...{ state, deal, actorUserId, ui, busy }} onBack={onExit} onMessage={text => perform(() => service.sendMessage({ actorUserId, text }), '', false)} onEdit={() => openModal('edit')} onReview={() => openModal('review')} onCancel={() => openModal('cancel')} onDetails={openDetails} onToast={toast} />}
     {modal?.type === 'edit' && <DraftEditor deal={modal.deal} context={state.context} isRequester={participantRole(state.context, actorUserId) === 'DeliveryRequester'} {...{ ui, busy, error }} onClose={() => setModal(null)} onSave={reward => perform(() => modal.deal ? service.updateDraft({ ...args(modal.deal), reward }) : service.createDraft({ actorUserId, reward }), 'Чернетку збережено. Вашу згоду зафіксовано.')} />}

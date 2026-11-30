@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { DEMO_CONTEXT as context, agreementView, financials, money, parseReward } from './agreementModel.js'
+import { DEMO_CONTEXT as context, agreementView, financials, money, parseReward, getDeliveryStages, deliveryRole, completionRole, } from './agreementModel.js'
 import { AGREEMENT_STORAGE_KEY, createMockAgreementService } from './services/mockAgreementService.js'
 
 const courier = context.deliverer.userId
@@ -132,4 +132,206 @@ test('storage errors are explicit and can be recovered through demo reset', asyn
   await assert.rejects(unwritable.createDraft({ actorUserId: courier, reward: '300' }), { code: 'STORAGE' })
   const unreadable = createMockAgreementService({ storage: { getItem() { throw new Error('SecurityError') } }, delay: 0 })
   await assert.rejects(unreadable.getCurrent(), { code: 'STORAGE' })
+})
+
+
+const sender = context.sender.userId
+const receiver = context.receiver.userId
+
+async function setupAgreedDelivery() {
+  const { service, storage } = setup()
+
+  let deal = current(await service.createDraft({
+    actorUserId: requester,
+    reward: '300',
+  }))
+
+  deal = current(await service.accept(args(deal, courier)))
+
+  return { service, storage, deal }
+}
+
+async function setupInTransitDelivery() {
+  const { service, storage, deal } = await setupAgreedDelivery()
+
+  const handedOver = current(await service.confirmPickup({
+    ...args(deal, courier),
+    pickupCode: deal.pickupCode,
+  }))
+
+  return { service, storage, deal: handedOver }
+}
+
+test('delivery generates two distinct confirmation codes', async () => {
+  const { deal } = await setupAgreedDelivery()
+
+  assert.match(deal.pickupCode, /^[0-9A-F]{8}$/)
+  assert.match(deal.deliveryCode, /^[0-9A-F]{8}$/)
+  assert.notEqual(deal.pickupCode, deal.deliveryCode)
+})
+
+test('incorrect pickup code does not change delivery status', async () => {
+  const { service, deal } = await setupAgreedDelivery()
+
+  await assert.rejects(service.confirmPickup({
+    ...args(deal, courier),
+    pickupCode: 'INVALID',
+  }))
+
+  const unchanged = current(await service.getCurrent())
+
+  assert.equal(unchanged.dealExecutionStatusCode, 'AwaitingHandover')
+  assert.equal(unchanged.handedOverAtUtc, null)
+})
+
+test('correct pickup code confirms handover and updates stages', async () => {
+  const { deal } = await setupInTransitDelivery()
+
+  assert.equal(deal.dealExecutionStatusCode, 'InTransit')
+  assert.ok(deal.handedOverAtUtc)
+
+  const stages = getDeliveryStages(deal)
+
+  assert.deepEqual(
+    stages.map(stage => stage.status),
+    ['completed', 'completed', 'current']
+  )
+})
+
+test('incorrect delivery code does not confirm courier completion', async () => {
+  const { service, deal } = await setupInTransitDelivery()
+
+  await assert.rejects(service.confirmDelivery({
+    ...args(deal, courier),
+    deliveryCode: 'INVALID',
+  }))
+
+  const unchanged = current(await service.getCurrent())
+
+  assert.equal(unchanged.delivererConfirmedAtUtc, null)
+  assert.equal(unchanged.dealExecutionStatusCode, 'InTransit')
+})
+
+test('delivery completes only after both parties confirm', async () => {
+  const { service, deal } = await setupInTransitDelivery()
+
+  const first = current(await service.confirmDelivery({
+    ...args(deal, courier),
+    deliveryCode: deal.deliveryCode,
+  }))
+
+  assert.ok(first.delivererConfirmedAtUtc)
+  assert.equal(first.requesterConfirmedAtUtc, null)
+  assert.equal(first.dealExecutionStatusCode, 'InTransit')
+
+  const completed = current(await service.confirmDelivery(
+    args(first, receiver)
+  ))
+
+  assert.ok(completed.delivererConfirmedAtUtc)
+  assert.ok(completed.requesterConfirmedAtUtc)
+  assert.ok(completed.deliveredAtUtc)
+
+  assert.equal(
+    completed.dealExecutionStatusCode,
+    'AwaitingPayout'
+  )
+
+  assert.deepEqual(
+    getDeliveryStages(completed).map(stage => stage.status),
+    ['completed', 'completed', 'completed']
+  )
+})
+
+test('delivery completion persists across service instances', async () => {
+  const { service, storage, deal } = await setupInTransitDelivery()
+
+  const first = current(await service.confirmDelivery({
+    ...args(deal, courier),
+    deliveryCode: deal.deliveryCode,
+  }))
+
+  await service.confirmDelivery(args(first, requester))
+
+  const otherClient = createMockAgreementService({
+    storage,
+    delay: 0,
+  })
+
+  const persisted = current(await otherClient.getCurrent())
+
+  assert.equal(persisted.dealExecutionStatusCode, 'AwaitingPayout')
+  assert.ok(persisted.delivererConfirmedAtUtc)
+  assert.ok(persisted.requesterConfirmedAtUtc)
+  assert.ok(persisted.deliveredAtUtc)
+})
+
+test('delivery problem is recorded and blocks completion', async () => {
+  const { service, deal } = await setupInTransitDelivery()
+
+  const reason = 'Отримувач не вийшов на зв’язок.'
+
+  const problem = current(await service.reportDeliveryProblem({
+    ...args(deal, courier),
+    reason,
+  }))
+
+  assert.equal(problem.deliveryProblemReason, reason)
+  assert.ok(problem.deliveryProblemAtUtc)
+
+  const stage = getDeliveryStages(problem).find(
+    item => item.id === 'delivery'
+  )
+
+  assert.equal(stage.status, 'problem')
+  assert.equal(stage.description, reason)
+
+  await assert.rejects(service.confirmDelivery({
+    ...args(problem, courier),
+    deliveryCode: problem.deliveryCode,
+  }), { code: 'STATE' })
+
+  await assert.rejects(
+    service.confirmDelivery(args(problem, receiver)),
+    { code: 'STATE' }
+  )
+})
+
+test('delivery roles do not grant agreement approval permissions', async () => {
+  const { service, deal } = await setupAgreedDelivery()
+
+  assert.equal(deliveryRole(context, sender), 'Sender')
+  assert.equal(deliveryRole(context, receiver), 'Receiver')
+  assert.equal(completionRole(context, sender), null)
+  assert.equal(completionRole(context, receiver), 'DeliveryRequester')
+  assert.equal(deliveryRole(context, 'stranger'), null)
+
+  for (const actor of [sender, receiver]) {
+    await service.getDetails(deal.collaborativeDealId, actor)
+
+    assert.equal(
+      agreementView(deal, context, actor).canAccept,
+      false
+    )
+
+    await assert.rejects(
+      service.accept(args(deal, actor)),
+      { code: 'FORBIDDEN' }
+    )
+
+    await assert.rejects(service.confirmPickup({
+      ...args(deal, actor),
+      pickupCode: deal.pickupCode,
+    }), { code: 'FORBIDDEN' })
+  }
+
+  await assert.rejects(
+    service.getDetails(deal.collaborativeDealId, 'stranger'),
+    { code: 'FORBIDDEN' }
+  )
+
+  await assert.rejects(
+    service.confirmDelivery(args(deal, sender)),
+    { code: 'FORBIDDEN' }
+  )
 })

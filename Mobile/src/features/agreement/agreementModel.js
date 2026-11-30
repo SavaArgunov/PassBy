@@ -18,6 +18,26 @@ export function participantRole(context, userId) {
   return null
 }
 
+export function deliveryRole(context, userId) {
+  if (context.deliverer.userId === userId) return 'Deliverer'
+  if (context.deliveryRequester.userId === userId) return 'DeliveryRequester'
+  if (context.sender.userId === userId) return 'Sender'
+  if (context.receiver.userId === userId) return 'Receiver'
+  return null
+}
+
+export function completionRole(context, userId) {
+  const role = deliveryRole(context, userId)
+
+  if (role === 'Deliverer') return 'Deliverer'
+
+  if (role === 'DeliveryRequester' || role === 'Receiver') {
+    return 'DeliveryRequester'
+  }
+
+  return null
+}
+
 // Parse money as integer kopecks; never round an imprecise input into a valid price.
 export function parseReward(value) {
   const text = String(value ?? '').trim().replace(',', '.')
@@ -53,4 +73,59 @@ export function agreementView(deal, context, actorUserId) {
     canAccept: participant && draft && deal.lastProposedByUserId !== actorUserId,
     canCancel: participant && !!deal && !handedOver && ['Draft', 'AwaitingHandover'].includes(deal.dealExecutionStatusCode),
   }
+}
+
+export function getDeliveryStages(deal) {
+  const status = deal?.dealExecutionStatusCode
+
+  const agreed = !!deal?.agreedAtUtc
+
+  const handedOver =
+    !!deal?.handedOverAtUtc ||
+    ['InTransit', 'AwaitingPayout', 'Fulfilled'].includes(status)
+
+  const delivered =
+    !!deal?.deliveredAtUtc ||
+    ['AwaitingPayout', 'Fulfilled'].includes(status)
+
+  return [
+    {
+      id: 'agreement',
+      title: 'Угоду укладено',
+      description: 'Обидві сторони погодили умови',
+      status: agreed ? 'completed' : 'current',
+      date: deal?.agreedAtUtc || null,
+    },
+    {
+      id: 'handover',
+      title: 'Передавання посилки',
+      description: handedOver
+        ? 'Посилку передано кур’єру'
+        : 'Очікується підтвердження',
+      status: handedOver
+        ? 'completed'
+        : agreed ? 'current' : 'pending',
+      date: deal?.handedOverAtUtc || null,
+    },
+
+{
+  id: 'delivery',
+  title: 'Доставлення посилки',
+  description: deal?.deliveryProblemReason
+    ? deal.deliveryProblemReason
+    : delivered
+      ? 'Посилку передано отримувачу'
+      : handedOver
+        ? 'Посилка в дорозі'
+        : 'Після передавання кур’єру',
+  status: deal?.deliveryProblemReason
+    ? 'problem'
+    : delivered
+      ? 'completed'
+      : handedOver ? 'current' : 'pending',
+  date: deal?.deliveryProblemAtUtc
+    || deal?.deliveredAtUtc
+    || null,
+},
+  ]
 }
