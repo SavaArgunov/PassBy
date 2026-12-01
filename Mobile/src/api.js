@@ -1,5 +1,7 @@
 const API_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 const TOKEN_KEY = 'passby_access_token'
+const MOCK_PREFIX = 'passby_mock_requester_v1'
+const MOCK_UNHANDLED = Symbol('mock-unhandled')
 
 export function getAccessToken() {
   return localStorage.getItem(TOKEN_KEY)
@@ -7,6 +9,92 @@ export function getAccessToken() {
 
 export function logout() {
   localStorage.removeItem(TOKEN_KEY)
+}
+
+function mockStorageKey(collection) {
+  const token = getAccessToken() || 'anonymous'
+  let hash = 2166136261
+  for (let index = 0; index < token.length; index += 1) {
+    hash = Math.imul(hash ^ token.charCodeAt(index), 16777619)
+  }
+  return `${MOCK_PREFIX}:${(hash >>> 0).toString(16)}:${collection}`
+}
+
+function readMockItems(collection) {
+  try {
+    const value = JSON.parse(localStorage.getItem(mockStorageKey(collection)) || '[]')
+    return Array.isArray(value) ? value : []
+  } catch {
+    return []
+  }
+}
+
+function writeMockItems(collection, items) {
+  localStorage.setItem(mockStorageKey(collection), JSON.stringify(items))
+}
+
+function mockRequesterRequest(path, method, body) {
+  const pathname = path.split('?')[0].replace(/\/$/, '')
+  const shipmentPath = '/api/requester/shipments'
+  const orderPath = '/api/requester/orders'
+
+  if (pathname === shipmentPath) {
+    const items = readMockItems('shipments')
+    if (method === 'GET') return items
+    if (method === 'POST') {
+      const item = { ...body, shipmentId: Date.now(), createdAtUtc: new Date().toISOString() }
+      writeMockItems('shipments', [item, ...items])
+      return item
+    }
+    return MOCK_UNHANDLED
+  }
+
+  const shipmentMatch = pathname.match(/^\/api\/requester\/shipments\/([^/]+)$/)
+  if (shipmentMatch && method === 'PUT') {
+    const items = readMockItems('shipments')
+    const updated = { ...body, shipmentId: Number(shipmentMatch[1]) }
+    writeMockItems('shipments', items.map(item => String(item.shipmentId) === shipmentMatch[1] ? updated : item))
+    return updated
+  }
+
+  if (pathname === orderPath) {
+    const items = readMockItems('orders')
+    if (method === 'GET') return items
+    if (method === 'POST') {
+      const item = {
+        ...body,
+        deliveryRequesterIntentId: Date.now(),
+        orderStatusCode: body?.saveAsDraft ? 'Draft' : 'Private',
+        createdAtUtc: new Date().toISOString(),
+      }
+      writeMockItems('orders', [item, ...items])
+      return item
+    }
+    return MOCK_UNHANDLED
+  }
+
+  const orderMatch = pathname.match(/^\/api\/requester\/orders\/([^/]+)(?:\/(cancel|publish|unpublish))?$/)
+  if (orderMatch) {
+    const [, id, action] = orderMatch
+    const items = readMockItems('orders')
+    const index = items.findIndex(item => String(item.deliveryRequesterIntentId) === id)
+    if (index < 0) return MOCK_UNHANDLED
+    if (!action && method === 'GET') return items[index]
+    if (!action && method === 'PUT') {
+      items[index] = { ...items[index], ...body, deliveryRequesterIntentId: Number(id) }
+    } else if (method === 'POST' && action) {
+      items[index] = {
+        ...items[index],
+        orderStatusCode: action === 'publish' ? 'Published' : action === 'unpublish' ? 'Private' : 'Cancelled',
+      }
+    } else {
+      return MOCK_UNHANDLED
+    }
+    writeMockItems('orders', items)
+    return items[index]
+  }
+
+  return MOCK_UNHANDLED
 }
 
 async function request(path, { method = 'GET', body, auth = true, headers = {} } = {}) {
@@ -33,6 +121,10 @@ async function request(path, { method = 'GET', body, auth = true, headers = {} }
 
   const result = response.status === 204 ? null : await response.json().catch(() => ({}))
   if (!response.ok) {
+    if (response.status === 404) {
+      const mocked = mockRequesterRequest(path, method, body)
+      if (mocked !== MOCK_UNHANDLED) return mocked
+    }
     const message = result?.message || result?.title ||
       (response.status === 401 ? 'Сесія завершилась. Увійдіть ще раз.' :
         response.status === 500 ? 'Сервер тимчасово не працює.' : `Помилка сервера (${response.status}).`)
