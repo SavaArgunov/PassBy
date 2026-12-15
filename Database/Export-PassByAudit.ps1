@@ -2,9 +2,9 @@ $ErrorActionPreference = "Stop"
 
 # 1. Configuration
 
-$server = "127.0.0.1,14333"
-$database = "PassBy_Sprint3-4"
-$user = "sa"
+$server = "passby-sql.database.windows.net"
+$database = "PassBy"
+$user = "passby_admin"
 
 $sqlPath = Join-Path $PSScriptRoot "PassBy_Audit_Query.sql"
 
