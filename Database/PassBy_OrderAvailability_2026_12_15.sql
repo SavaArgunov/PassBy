@@ -1,5 +1,5 @@
 /*
-    PassBy | Script 40: Order availability consistency (revision 2: collation-safe metadata checks)
+    PassBy | Script 40: Order availability consistency (revision 3: collation-safe checks and stored procedure definition hash)
     Aligns dbo.vDelivererIntentDetails and dbo.vDeliveryRequesterIntentDetails
     with author eligibility. Adjusts only the four initial predicates in
     dbo.CreateInteractionContext to preserve the previous validation order.
@@ -245,7 +245,11 @@ BEGIN TRY
         THROW 59947, N'Unrecognized procedure header.', 1;
     SET @NewDefinition = N'ALTER PROCEDURE ' + SUBSTRING(
         @NewDefinition, @HeaderPosition, 2147483647);
-    SET @ExpectedNewProcedureHash = HASHBYTES('SHA2_256', @NewDefinition);
+    -- SQL Server stores ALTER PROCEDURE definitions with CREATE in place
+    -- of ALTER. Hash the expected catalog representation, not the DDL batch.
+    -- STUFF changes only the first five characters; the body stays byte-exact.
+    SET @ExpectedNewProcedureHash = HASHBYTES(
+        'SHA2_256', STUFF(@NewDefinition, 1, 5, N'CREATE'));
     EXEC sys.sp_executesql @NewDefinition;
 
     INSERT @AfterColumns
@@ -351,7 +355,17 @@ BEGIN TRY
     IF ISNULL(OBJECT_ID(N'dbo.CreateInteractionContext', N'P'), -1) <> @ProcedureId
        OR OBJECT_DEFINITION(@ProcedureId) IS NULL
        OR HASHBYTES('SHA2_256', OBJECT_DEFINITION(@ProcedureId)) <> @ExpectedNewProcedureHash
+    BEGIN
+        SELECT @ProcedureId AS expectedObjectId,
+               OBJECT_ID(N'dbo.CreateInteractionContext', N'P') AS actualObjectId,
+               @ExpectedNewProcedureHash AS expectedStoredHash,
+               HASHBYTES('SHA2_256', OBJECT_DEFINITION(@ProcedureId)) AS actualStoredHash,
+               HASHBYTES('SHA2_256', @NewDefinition) AS submittedAlterHash,
+               LEFT(OBJECT_DEFINITION(@ProcedureId), 120) AS actualDefinitionPrefix,
+               DATALENGTH(STUFF(@NewDefinition, 1, 5, N'CREATE')) AS expectedDefinitionBytes,
+               DATALENGTH(OBJECT_DEFINITION(@ProcedureId)) AS actualDefinitionBytes;
         THROW 59949, N'Unexpected procedure definition or identity after ALTER.', 1;
+    END;
 
     SELECT N'CreateInteractionContext' AS procedureName,
            @ProcedureHash AS beforeHash,
