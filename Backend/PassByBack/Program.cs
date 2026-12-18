@@ -88,6 +88,7 @@ builder.Services.AddRoleAuthorization();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<UserStatisticsService>();
 builder.Services.AddScoped<UserPublicProfileService>();
+builder.Services.AddScoped<UserReviewsService>();
 builder.Services.AddScoped<DelivererOrderService>();
 builder.Services.AddScoped<DealService>();
 builder.Services.AddScoped<DealConfirmationService>();

@@ -137,10 +137,11 @@ public class DelivererOrderService
     }
     public async Task<List<DelivererOrderResponse>> GetAllAsync(
         long userId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? status = null)
     {
         var orders = await _db.DelivererIntentDetails
-            .Where(x => x.AuthorDelivererUserId == userId)
+            .Where(x => x.AuthorDelivererUserId == userId && (status == null || x.OrderStatusCode == status))
             .OrderByDescending(x => x.CreatedAtUtc)
             .ThenByDescending(x => x.DelivererIntentId)
             .ToListAsync(cancellationToken);

@@ -28,6 +28,7 @@ public class AppDbContext : DbContext
     public DbSet<UserActivityStatistics> UserActivityStatistics => Set<UserActivityStatistics>();
     public DbSet<UserGeographicActivity> UserGeographicActivity => Set<UserGeographicActivity>();
     public DbSet<UserPublicProfile> UserPublicProfiles => Set<UserPublicProfile>();
+    public DbSet<UserReviewDetails> UserReviewDetails => Set<UserReviewDetails>();
 
     public DbSet<VerificationProvider> VerificationProviders => Set<VerificationProvider>();
     public DbSet<VerificationOutcome> VerificationOutcomes => Set<VerificationOutcome>();

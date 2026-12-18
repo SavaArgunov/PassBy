@@ -12,5 +12,7 @@ public sealed class UserPublicProfile
     public decimal? AverageRating { get; set; }
     public long ReviewCount { get; set; }
     public bool HasRating { get; set; }
+    public bool IsAccountBlocked { get; set; }
+    public bool IsRoleBlocked { get; set; }
     public bool? IsAvailable { get; set; }
 }
