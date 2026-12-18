@@ -56,8 +56,11 @@ public class DelivererOrdersController : ControllerBase
 
     [HttpGet]
     public async Task<IActionResult> GetAll(
+        [FromQuery] string? status,
         CancellationToken cancellationToken)
     {
+        if (status is not null && status is not ("Draft" or "Private" or "Published" or "Cancelled"))
+            return BadRequest(new { message = "Unknown order status" });
         var userId = GetUserId();
 
         if (userId is null)
@@ -67,7 +70,7 @@ public class DelivererOrdersController : ControllerBase
 
         var orders = await _service.GetAllAsync(
             userId.Value,
-            cancellationToken);
+            cancellationToken, status);
 
         return Ok(orders);
     }
