@@ -27,6 +27,8 @@ public class AppDbContext : DbContext
         => Set<DealDeliveryStageHistory>();
     public DbSet<DealDeliveryCompletion> DealDeliveryCompletion
         => Set<DealDeliveryCompletion>();
+    public DbSet<UserActivityStatistics> UserActivityStatistics => Set<UserActivityStatistics>();
+    public DbSet<UserGeographicActivity> UserGeographicActivity => Set<UserGeographicActivity>();
 
     public DbSet<VerificationProvider> VerificationProviders => Set<VerificationProvider>();
     public DbSet<VerificationOutcome> VerificationOutcomes => Set<VerificationOutcome>();

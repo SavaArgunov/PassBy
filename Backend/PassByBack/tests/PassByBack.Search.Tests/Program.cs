@@ -38,9 +38,10 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 builder.Logging.ClearProviders();
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 builder.Services.AddControllers().AddApplicationPart(typeof(DelivererOrderSearchController).Assembly);
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options => options.OperationFilter<StatisticsOperationFilter>());
 builder.Services.AddScoped<AppDbContext>(_ => new SearchTestDbContext(dbOptions));
 builder.Services.AddScoped<DelivererOrderService>();
+builder.Services.AddScoped<UserStatisticsService>();
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
 {
     options.MapInboundClaims = false;
@@ -304,6 +305,16 @@ using (var swaggerScope = app.Services.CreateScope())
         Check(operation.Parameters.Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase) &&
             !p.Required && p.In == Microsoft.OpenApi.Models.ParameterLocation.Query),
             "Swagger optional query parameter: " + name);
+    var statsOperation = swagger.Paths["/api/statistics/me"].Operations[Microsoft.OpenApi.Models.OperationType.Get];
+    Check(statsOperation.Security.Count == 1, "Statistics Swagger bearer authentication");
+    Check(statsOperation.Responses["200"].Content["application/json"].Examples.Count == 2,
+        "Statistics Swagger success and new user examples");
+    Check(statsOperation.Responses.ContainsKey("401") && statsOperation.Responses.ContainsKey("500"),
+        "Statistics Swagger error responses");
+    var geographyOperation = swagger.Paths["/api/statistics/me/geography"].Operations[Microsoft.OpenApi.Models.OperationType.Get];
+    Check(geographyOperation.Security.Count == 1 &&
+        geographyOperation.Responses["200"].Content["application/json"].Examples.Count == 2,
+        "Geography Swagger authorization and examples");
 }
 Console.WriteLine("PASS: Swagger query contract");
 
@@ -360,6 +371,150 @@ await using (var sqlDb = new AppDbContext(sqlOptions))
     }
 }
 Console.WriteLine("PASS: SQL Server translation, parameters, precision and pagination");
+
+await using (var db = new SearchTestDbContext(dbOptions))
+{
+    db.UserActivityStatistics.AddRange(
+        new UserActivityStatistics { UserId = 1000, RoleCode = "All", TotalInteractionCount = 5,
+            MutualInteractionCount = 3, UniqueCounterpartyCount = 2, TotalDealCount = 3,
+            FulfilledDealCount = 1, FailedDealCount = 1, DealSuccessRatePercent = 50m,
+            DelivererInteractionCount = 3, DeliveryRequesterInteractionCount = 2,
+            MostPopularRoleCode = "Deliverer", IsRolePopularityTied = false },
+        new UserActivityStatistics { UserId = 1001, RoleCode = "All", IsRolePopularityTied = false },
+        new UserActivityStatistics { UserId = 1004, RoleCode = "All", TotalInteractionCount = 2,
+            DelivererInteractionCount = 1, DeliveryRequesterInteractionCount = 1, IsRolePopularityTied = true },
+        new UserActivityStatistics { UserId = 1000, RoleCode = "Deliverer", TotalInteractionCount = 99 });
+    await db.SaveChangesAsync();
+}
+
+async Task<(HttpStatusCode status, string body)> GetStatistics(string? subject, string query = "")
+{
+    using var request = new HttpRequestMessage(HttpMethod.Get, "/api/statistics/me" + query);
+    if (subject is not null)
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token(subject));
+    using var response = await client.SendAsync(request);
+    return (response.StatusCode, await response.Content.ReadAsStringAsync());
+}
+
+var noAuthStatistics = await GetStatistics(null);
+Check(noAuthStatistics.status == HttpStatusCode.Unauthorized, "Statistics require authentication");
+var ownStatistics = await GetStatistics("1000", "?userId=1001");
+Check(ownStatistics.status == HttpStatusCode.OK, "Statistics request succeeded");
+using (var json = JsonDocument.Parse(ownStatistics.body))
+{
+    var root = json.RootElement;
+    Check(root.GetProperty("interactions").GetProperty("totalInteractionCount").GetInt64() == 5,
+        "Statistics filter by authenticated account and All role");
+    Check(root.GetProperty("uniqueUsers").GetProperty("uniqueCounterpartyCount").GetInt64() == 2,
+        "Unique counterparty mapping");
+    Check(root.GetProperty("dealsAndDeliveries").GetProperty("dealSuccessRatePercent").GetDecimal() == 50m,
+        "Nullable SQL decimal mapping");
+    Check(root.GetProperty("roles").GetProperty("mostPopularRoleCode").GetString() == "Deliverer",
+        "Popular role mapping");
+}
+var newStatistics = await GetStatistics("1001");
+using (var json = JsonDocument.Parse(newStatistics.body))
+{
+    Check(newStatistics.status == HttpStatusCode.OK, "New user statistics request");
+    Check(json.RootElement.GetProperty("interactions").GetProperty("totalInteractionCount").GetInt64() == 0,
+        "New user interaction count");
+    Check(json.RootElement.GetProperty("dealsAndDeliveries").GetProperty("dealSuccessRatePercent").ValueKind == JsonValueKind.Null &&
+        json.RootElement.GetProperty("roles").GetProperty("mostPopularRoleCode").ValueKind == JsonValueKind.Null,
+        "Missing statistics values stay null");
+}
+var tiedStatistics = await GetStatistics("1004");
+using (var json = JsonDocument.Parse(tiedStatistics.body))
+    Check(json.RootElement.GetProperty("roles").GetProperty("isRolePopularityTied").GetBoolean() &&
+        json.RootElement.GetProperty("roles").GetProperty("mostPopularRoleCode").ValueKind == JsonValueKind.Null,
+        "Role tie is preserved");
+var missingStatistics = await GetStatistics("1006");
+Check(missingStatistics.status == HttpStatusCode.InternalServerError, "Missing aggregate is not reported as zero");
+
+var statsCapture = new SearchSqlCapture();
+var statsOptions = new DbContextOptionsBuilder<AppDbContext>()
+    .UseSqlServer("Server=127.0.0.1;Database=unused;User Id=unused;Password=unused;TrustServerCertificate=True", o => o.UseNetTopologySuite())
+    .AddInterceptors(new SuppressSearchConnection(), statsCapture).Options;
+await using (var sqlDb = new AppDbContext(statsOptions))
+{
+    var propagated = false;
+    try { await new UserStatisticsService(sqlDb).GetAsync(9876543210L, CancellationToken.None); }
+    catch (CapturedSearchSqlException) { propagated = true; }
+    Check(propagated, "Database errors propagate without a successful statistics response");
+    Check(statsCapture.Sql is not null && statsCapture.Sql.Contains("[dbo].[vUserActivityStatistics]") &&
+        statsCapture.Sql.Contains("[userId]") && statsCapture.Sql.Contains("[roleCode]"), "Statistics use scoped view");
+    Check(statsCapture.Parameters.Any(p => Equals(p.Value, 9876543210L)), "Statistics user ID is parameterized bigint");
+}
+Console.WriteLine("PASS: statistics authorization, isolation, mapping, NULL and SQL query");
+
+await using (var db = new SearchTestDbContext(dbOptions))
+{
+    db.UserGeographicActivity.AddRange(
+        new UserGeographicActivity { UserId = 1000, RoleCode = "All", Latitude = 50.45m, Longitude = -73.56m,
+            ActivityPointCount = 8, DistinctDealCount = 5, ActivityRank = 1 },
+        new UserGeographicActivity { UserId = 1000, RoleCode = "All", Latitude = -12.34m, Longitude = 15.67m,
+            ActivityPointCount = 8, DistinctDealCount = 5, ActivityRank = 1 },
+        new UserGeographicActivity { UserId = 1000, RoleCode = "All", Latitude = null, Longitude = null,
+            ActivityPointCount = null, DistinctDealCount = null, ActivityRank = null },
+        new UserGeographicActivity { UserId = 1000, RoleCode = "Deliverer", Latitude = 1, Longitude = 1, ActivityRank = 1 },
+        new UserGeographicActivity { UserId = 1001, RoleCode = "All", Latitude = 2, Longitude = 2,
+            ActivityPointCount = 1, DistinctDealCount = 1, ActivityRank = 1 });
+    await db.SaveChangesAsync();
+}
+
+async Task<(HttpStatusCode status, string body)> GetGeography(string? subject, string query = "")
+{
+    using var request = new HttpRequestMessage(HttpMethod.Get, "/api/statistics/me/geography" + query);
+    if (subject is not null)
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token(subject));
+    using var response = await client.SendAsync(request);
+    return (response.StatusCode, await response.Content.ReadAsStringAsync());
+}
+
+Check((await GetGeography(null)).status == HttpStatusCode.Unauthorized, "Geography requires authentication");
+var geography = await GetGeography("1000", "?userId=1001");
+Check(geography.status == HttpStatusCode.OK, "Geography request succeeded");
+using (var json = JsonDocument.Parse(geography.body))
+{
+    var items = json.RootElement.GetProperty("items").EnumerateArray().ToArray();
+    Check(items.Length == 3, "Geography returns all All rows for authenticated account only");
+    Check(items.Count(x => x.GetProperty("activityRank").ValueKind == JsonValueKind.Number &&
+        x.GetProperty("activityRank").GetInt64() == 1) == 2, "All tied top ranks are retained");
+    var point = items.Single(x => x.GetProperty("latitude").ValueKind == JsonValueKind.Number &&
+        x.GetProperty("latitude").GetDecimal() == 50.45m);
+    Check(point.GetProperty("longitude").GetDecimal() == -73.56m &&
+        point.GetProperty("activityPointCount").GetInt64() == 8 &&
+        point.GetProperty("distinctDealCount").GetInt64() == 5, "Geography coordinates and counts map precisely");
+    var nullPoint = items.Single(x => x.GetProperty("latitude").ValueKind == JsonValueKind.Null);
+    Check(nullPoint.GetProperty("longitude").ValueKind == JsonValueKind.Null &&
+        nullPoint.GetProperty("activityPointCount").ValueKind == JsonValueKind.Null &&
+        nullPoint.GetProperty("distinctDealCount").ValueKind == JsonValueKind.Null &&
+        nullPoint.GetProperty("activityRank").ValueKind == JsonValueKind.Null, "Geography SQL NULL values are preserved");
+}
+var oneGeography = await GetGeography("1001");
+using (var json = JsonDocument.Parse(oneGeography.body))
+    Check(oneGeography.status == HttpStatusCode.OK && json.RootElement.GetProperty("items").GetArrayLength() == 1,
+        "Single geography record");
+var emptyGeography = await GetGeography("1004");
+using (var json = JsonDocument.Parse(emptyGeography.body))
+    Check(emptyGeography.status == HttpStatusCode.OK && json.RootElement.GetProperty("items").GetArrayLength() == 0,
+        "Empty geography collection");
+
+var geoCapture = new SearchSqlCapture();
+var geoOptions = new DbContextOptionsBuilder<AppDbContext>()
+    .UseSqlServer("Server=unused.invalid;Database=SearchTests;Integrated Security=true", o => o.UseNetTopologySuite())
+    .AddInterceptors(new SuppressSearchConnection(), geoCapture).Options;
+await using (var sqlDb = new AppDbContext(geoOptions))
+{
+    var propagated = false;
+    try { await new UserStatisticsService(sqlDb).GetGeographyAsync(9876543210L, CancellationToken.None); }
+    catch (CapturedSearchSqlException) { propagated = true; }
+    Check(propagated, "Geography database errors propagate");
+    Check(geoCapture.Sql is not null && geoCapture.Sql.Contains("[dbo].[vUserGeographicActivity]") &&
+        geoCapture.Sql.Contains("[userId]") && geoCapture.Sql.Contains("[roleCode]") &&
+        !geoCapture.Sql.Contains("OFFSET") && !geoCapture.Sql.Contains("TOP("), "Geography reads all scoped view rows");
+    Check(geoCapture.Parameters.Any(p => Equals(p.Value, 9876543210L)), "Geography user ID is parameterized bigint");
+}
+Console.WriteLine("PASS: geography authorization, isolation, mapping, NULL, ranking and SQL query");
 await app.StopAsync();
 Console.WriteLine($"PASS: {checks} assertions");
 
@@ -370,6 +525,9 @@ sealed class SearchTestDbContext(DbContextOptions<AppDbContext> options) : AppDb
         base.OnModelCreating(modelBuilder);
         // Only the test provider needs a key to seed the otherwise keyless CURRENT view.
         modelBuilder.Entity<DelivererIntentDetails>().HasKey(x => x.DelivererIntentId);
+        modelBuilder.Entity<UserActivityStatistics>().HasKey(x => new { x.UserId, x.RoleCode });
+        modelBuilder.Entity<UserGeographicActivity>().Property<int>("TestId").ValueGeneratedOnAdd();
+        modelBuilder.Entity<UserGeographicActivity>().HasKey("TestId");
     }
 }
 

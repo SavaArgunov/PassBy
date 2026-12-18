@@ -27,7 +27,16 @@ Console.WriteLine(
 builder.Services.AddControllers();
 
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+builder.Services.AddSwaggerGen(options =>
+{
+    options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+    {
+        Type = SecuritySchemeType.Http,
+        Scheme = "bearer",
+        BearerFormat = "JWT"
+    });
+    options.OperationFilter<PassByBack.Controllers.StatisticsOperationFilter>();
+});
 
 
 builder.Services.AddDbContext<AppDbContext>(options =>
@@ -76,6 +85,7 @@ builder.Services.AddAuthorization();
 builder.Services.AddRoleAuthorization();
 
 builder.Services.AddScoped<AuthService>();
+builder.Services.AddScoped<UserStatisticsService>();
 builder.Services.AddScoped<DelivererOrderService>();
 builder.Services.AddScoped<DealService>();
 builder.Services.AddScoped<DealConfirmationService>();
