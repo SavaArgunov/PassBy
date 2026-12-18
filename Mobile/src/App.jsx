@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
+import AgreementExperience from './features/agreement/AgreementExperience.jsx'
 import Orders from './Orders.jsx'
+import { authApi, rolesApi } from './api.js'
+import CourierOrders from './CourierOrders.jsx'
+import BackendDeals from './features/agreement/BackendDeals.jsx'
+
+const agreementDemoEnabled = import.meta.env.DEV || import.meta.env.VITE_AGREEMENT_DEMO === 'true'
+const backendMode =
+  new URLSearchParams(window.location.search)
+    .get('backend') === '1'
 
 const sampleOrders = [
   { id: 'PB-1048', from: 'Київ', to: 'Львів', route: 'Київ → Львів', item: 'Документи', size: '0,5 кг', price: 250, courier: 'Марко', time: 'Сьогодні, 14:30', ownerType: 'sender' },
@@ -114,35 +123,252 @@ function Auth({ mode, setMode, onBack, onRegister, onLogin, initialEmail = '', r
   const [phone, setPhone] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
   const registering = mode === 'register'
+
   async function submit(e) {
     e.preventDefault()
+
+    if (busy) return
+
     setError('')
+
     const normalizedEmail = email.trim().toLowerCase()
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) return setError('Введіть коректну адресу електронної пошти.')
-    if (password.length < 8) return setError('Пароль має містити щонайменше 8 символів.')
-    if (registering && !phone.trim()) return setError('Введіть номер телефону.')
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return setError('Введіть коректну адресу електронної пошти.')
+    }
+
+    if (
+      (!backendMode && password.length < 8) ||
+      (backendMode && registering && password.length < 12)
+    ) {
+      return setError(
+        backendMode
+          ? 'Пароль має містити щонайменше 12 символів.'
+          : 'Пароль має містити щонайменше 8 символів.'
+      )
+    }
+
+    if (!password) {
+      return setError('Введіть пароль.')
+    }
+
+    if (registering && !phone.trim()) {
+      return setError('Введіть номер телефону.')
+    }
+
+    setBusy(true)
+
     try {
+      if (backendMode) {
+        if (registering) {
+          await authApi.register(
+            normalizedEmail,
+            password,
+            phone.trim()
+          )
+
+          onRegister({ email: normalizedEmail })
+        } else {
+          await authApi.login(
+            normalizedEmail,
+            password
+          )
+
+          const session = await rolesApi.mine()
+
+          onLogin(normalizedEmail, session, setError)
+        }
+
+        return
+      }
+
       const passwordHash = await passwordDigest(password)
-      registering ? onRegister({ email: normalizedEmail, phone: phone.trim(), passwordHash }) : onLogin(normalizedEmail, passwordHash, setError)
-    } catch {
-      setError('Не вдалося виконати дію. Спробуйте ще раз.')
+
+      registering
+        ? onRegister({
+            email: normalizedEmail,
+            phone: phone.trim(),
+            passwordHash
+          })
+        : onLogin(
+            normalizedEmail,
+            passwordHash,
+            setError
+          )
+
+    } catch (reason) {
+      if (backendMode && !registering) {
+        authApi.logout()
+      }
+
+      setError(
+        reason.message || 'Не вдалося виконати дію.'
+      )
+    } finally {
+      setBusy(false)
     }
   }
-  useEffect(() => { if (initialEmail) setEmail(initialEmail) }, [initialEmail])
-  return <main className="screen auth-screen"><PageHeader title={registering ? 'Реєстрація' : 'Вхід'} back={onBack} backLabel="На головну" backIcon={registering ? '/figma-assets/register-icon.svg' : '/figma-assets/login-icon.svg'} />
-    <section className="auth-hero"><span className="eyebrow">{registering ? 'НОВИЙ АКАУНТ' : 'ВХІД ДО PASSBY'}</span><h1>{registering ? 'Створити акаунт' : 'З поверненням!'}</h1><p>{registering ? 'Зареєструйтеся, щоб надіслати посилку або доставити її дорогою.' : 'Увійдіть за електронною поштою та паролем.'}</p></section>
-    {!registering && registrationNotice && <p className="success-note" role="status">Номер підтверджено. Увійдіть, щоб продовжити підготовку акаунта.</p>}
-    <form id="auth-form" className="form-card" onSubmit={submit} noValidate>
-      <div className="segmented"><button type="button" className={!registering ? 'selected' : ''} onClick={() => { setMode('login'); setError('') }}>Вхід</button><button type="button" className={registering ? 'selected' : ''} onClick={() => { setMode('register'); setError('') }}>Реєстрація</button></div>
-      <Field label="Електронна пошта" type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="name@example.com" />
-      <Field label="Пароль" type="password" autoComplete={registering ? 'new-password' : 'current-password'} value={password} onChange={e => setPassword(e.target.value)} placeholder="Щонайменше 8 символів" />
-      {registering && <Field label="Номер телефону" type="tel" autoComplete="tel" value={phone} onChange={e => setPhone(e.target.value)} placeholder="+380 67 123 45 67" />}
-      {error && <p className="error" role="alert">{error}</p>}
-    </form>
-    <p className="switch-copy">{registering ? 'Вже маєте акаунт?' : 'Ще не маєте акаунта?'} <button type="button" onClick={() => { setMode(registering ? 'login' : 'register'); setError('') }}>{registering ? 'Увійти' : 'Зареєструватися'}</button></p>
-    <div className="auth-bottom"><Button className="wide" type="submit" form="auth-form">{registering ? 'Зареєструватися' : 'Увійти'} →</Button><Footer /></div>
-  </main>
+
+  useEffect(() => {
+    if (initialEmail) setEmail(initialEmail)
+  }, [initialEmail])
+
+  return (
+    <main className="screen auth-screen">
+      <PageHeader
+        title={registering ? 'Реєстрація' : 'Вхід'}
+        back={onBack}
+        backLabel="На головну"
+        backIcon={
+          registering
+            ? '/figma-assets/register-icon.svg'
+            : '/figma-assets/login-icon.svg'
+        }
+      />
+
+      <section className="auth-hero">
+        <span className="eyebrow">
+          {registering ? 'НОВИЙ АКАУНТ' : 'ВХІД ДО PASSBY'}
+        </span>
+
+        <h1>
+          {registering ? 'Створити акаунт' : 'З поверненням!'}
+        </h1>
+
+        <p>
+          {registering
+            ? 'Зареєструйтеся, щоб надіслати посилку або доставити її дорогою.'
+            : 'Увійдіть за електронною поштою та паролем.'}
+        </p>
+      </section>
+
+      {!registering && registrationNotice && (
+        <p className="success-note" role="status">
+          {backendMode
+            ? 'Акаунт створено. Увійдіть, щоб продовжити.'
+            : 'Номер підтверджено. Увійдіть, щоб продовжити підготовку акаунта.'}
+        </p>
+      )}
+
+      <form
+        id="auth-form"
+        className="form-card"
+        onSubmit={submit}
+        noValidate
+      >
+        <div className="segmented">
+          <button
+            type="button"
+            disabled={busy}
+            className={!registering ? 'selected' : ''}
+            onClick={() => {
+              setMode('login')
+              setError('')
+            }}
+          >
+            Вхід
+          </button>
+
+          <button
+            type="button"
+            disabled={busy}
+            className={registering ? 'selected' : ''}
+            onClick={() => {
+              setMode('register')
+              setError('')
+            }}
+          >
+            Реєстрація
+          </button>
+        </div>
+
+        <Field
+          label="Електронна пошта"
+          type="email"
+          autoComplete="email"
+          value={email}
+          disabled={busy}
+          onChange={e => setEmail(e.target.value)}
+          placeholder="name@example.com"
+        />
+
+        <Field
+          label="Пароль"
+          type="password"
+          autoComplete={
+            registering ? 'new-password' : 'current-password'
+          }
+          value={password}
+          disabled={busy}
+          onChange={e => setPassword(e.target.value)}
+          placeholder={
+            backendMode && registering
+              ? 'Щонайменше 12 символів'
+              : backendMode
+                ? 'Введіть пароль'
+                : 'Щонайменше 8 символів'
+          }
+        />
+
+        {registering && (
+          <Field
+            label="Номер телефону"
+            type="tel"
+            autoComplete="tel"
+            value={phone}
+            disabled={busy}
+            onChange={e => setPhone(e.target.value)}
+            placeholder="+380 67 123 45 67"
+          />
+        )}
+
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+      </form>
+
+      <p className="switch-copy">
+        {registering
+          ? 'Вже маєте акаунт?'
+          : 'Ще не маєте акаунта?'}
+
+        {' '}
+
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setMode(registering ? 'login' : 'register')
+            setError('')
+          }}
+        >
+          {registering ? 'Увійти' : 'Зареєструватися'}
+        </button>
+      </p>
+
+      <div className="auth-bottom">
+        <Button
+          className="wide"
+          type="submit"
+          form="auth-form"
+          disabled={busy}
+        >
+          {busy
+            ? 'Зачекайте...'
+            : registering
+              ? 'Зареєструватися'
+              : 'Увійти'} →
+        </Button>
+
+        <Footer />
+      </div>
+    </main>
+  )
 }
 
 function Confirmation({ phone, onConfirm, onBack }) {
@@ -278,12 +504,15 @@ function Search({ onBack, toast, onSearchResults }) {
   </main>
 }
 
+const agreementUi = { Brand, PageHeader, Footer, Button, Field }
+
 export default function App() {
-  const [screen, setScreen] = useState('intro')
+  const [screen, setScreen] = useState(() => agreementDemoEnabled && new URLSearchParams(window.location.search).get('demo') === 'agreement' ? 'agreement-chat' : 'intro')
   const [authMode, setAuthMode] = useState('register')
   const [account, setAccount] = useState(null)
   const [loginEmail, setLoginEmail] = useState('')
   const [registrationNotice, setRegistrationNotice] = useState(false)
+  const [backendRoleBusy, setBackendRoleBusy] = useState(false)
   const [pending, setPending] = useState(null)
   const [progress, setProgress] = useState(progressEmpty)
   const [toastText, setToastText] = useState('')
@@ -328,28 +557,184 @@ export default function App() {
     setProgress(next)
     if (account?.email) localStorage.setItem(`passby-progress:${account.email}`, JSON.stringify(next))
   }
-  function login(email, passwordHash, setError) { const stored = saved(`passby-account:${email}`, null); if (!stored) return setError('Акаунт не знайдено. Спочатку створіть його.'); if (stored.passwordHash !== passwordHash) return setError('Неправильний пароль. Спробуйте ще раз.'); setRegistrationNotice(false); enter(stored) }
+function register(info) {
+  if (backendMode) {
+    setPending(null)
+    setLoginEmail(info.email)
+    setRegistrationNotice(true)
+    setAuthMode('login')
+    setScreen('auth')
+    return
+  }
+
+  setPending(info)
+  setScreen('confirmation')
+}
+
+function login(email, passwordHash, setError) {
+  if (backendMode) {
+    const session = passwordHash
+
+    if (!session?.userId) {
+      authApi.logout()
+      return setError('Не вдалося отримати дані користувача.')
+    }
+
+    setAccount({
+      email,
+      userId: session.userId,
+      roles: session.roles || [],
+    })
+
+    setRegistrationNotice(false)
+    setScreen('backend-home')
+    return
+  }
+
+  const stored = saved(`passby-account:${email}`, null)
+
+  if (!stored) {
+    return setError('Акаунт не знайдено. Спочатку створіть його.')
+  }
+
+  if (stored.passwordHash !== passwordHash) {
+    return setError('Неправильний пароль. Спробуйте ще раз.')
+  }
+
+  setRegistrationNotice(false)
+  enter(stored)
+}
+
+function logoutBackend() {
+  authApi.logout()
+  setAccount(null)
+  setProgress(progressEmpty)
+  setAuthMode('login')
+  setScreen('intro')
+}
+async function acquireCourierRole() {
+  if (backendRoleBusy) return
+
+  setBackendRoleBusy(true)
+
+  try {
+    await rolesApi.acquire('Deliverer')
+
+    const session = await rolesApi.mine()
+
+    setAccount(current =>
+      current?.userId === session.userId
+        ? {
+            ...current,
+            roles: session.roles || [],
+          }
+        : current
+    )
+
+    toast('Роль кур’єра успішно отримано.')
+
+  } catch (reason) {
+    toast(reason.message)
+  } finally {
+    setBackendRoleBusy(false)
+  }
+}
   let view
-  if (['my-parcels', 'my-orders', 'create-parcel', 'create-order'].includes(screen)) {
-  return (
-    <div className="app-shell">
-      <Orders
-        key={`${screen}-${account?.email}`}
-        account={account}
-        initialRole={progress.role || 'sender'}
-        initialScreen={{
-          'my-parcels': 'parcels',
-          'my-orders': 'orders',
-          'create-parcel': 'parcel-form',
-          'create-order': 'order-form'
-        }[screen]}
-        onBack={goHome}
+  if (agreementDemoEnabled && screen.startsWith('agreement-')) view = <AgreementExperience screen={screen} navigate={setScreen} onExit={() => setScreen(account ? (isSetupComplete(progress) ? 'registered-home' : 'home') : 'intro')} ui={agreementUi} toast={toast} />
+  else if (['my-parcels', 'my-orders', 'create-parcel', 'create-order'].includes(screen)) view = <Orders
+    key={`${screen}-${account?.email}`}
+    account={account}
+    initialRole={progress.role || 'sender'}
+    initialScreen={{
+      'my-parcels': 'parcels',
+      'my-orders': 'orders',
+      'create-parcel': 'parcel-form',
+      'create-order': 'order-form'
+    }[screen]}
+    onBack={goHome}
+  />
+  else if (backendMode && screen === 'backend-home' && account) {
+  view = (
+    <main className="screen home-screen">
+      <PageHeader
+        title="Мій акаунт"
+        back={logoutBackend}
       />
-    </div>
+
+      <section className="welcome-card">
+        <h1>Вітаємо в PassBy!</h1>
+        <p>Авторизацію через сервер виконано.</p>
+        <p>{account.email}</p>
+        <p>ID користувача: {account.userId}</p>
+      </section>
+
+      <section className="form-card">
+        <h2>Ваші ролі</h2>
+
+        {account.roles.length === 0 && (
+          <p>Ролі поки не призначено.</p>
+        )}
+
+        {account.roles.map(role => (
+          <p key={role.name}>
+            {role.name === 'Deliverer'
+              ? 'Кур’єр'
+              : role.name === 'DeliveryRequester'
+                ? 'Замовник'
+                : role.name}
+            {role.isBlocked ? ' — заблоковано' : ''}
+          </p>
+        ))}
+      </section>
+
+{!account.roles.some(role => role.name === 'Deliverer') && (
+  <Button
+    disabled={backendRoleBusy}
+    onClick={acquireCourierRole}
+  >
+    {backendRoleBusy
+      ? 'Зачекайте...'
+      : 'Отримати роль кур’єра'}
+  </Button>
+)}
+
+{account.roles.some(
+  role => role.name === 'Deliverer' && !role.isBlocked
+) && (
+  <Button onClick={() => setScreen('backend-orders')}>
+    Мої кур’єрські замовлення
+  </Button>
+)}
+
+<Button onClick={() => setScreen('backend-deals')}>
+  Мої угоди
+</Button>
+
+      <Button onClick={logoutBackend}>
+        Вийти з акаунта
+      </Button>
+
+      <Footer />
+    </main>
   )
 }
-  if (screen === 'intro') view = <Intro onRegister={() => { setAuthMode('register'); setScreen('auth') }} onLogin={() => { setAuthMode('login'); setScreen('auth') }} />
-  else if (screen === 'auth') view = <Auth mode={authMode} setMode={setAuthMode} onBack={() => setScreen('intro')} onRegister={info => { setPending(info); setScreen('confirmation') }} onLogin={login} initialEmail={loginEmail} registrationNotice={registrationNotice} />
+else if (backendMode && screen === 'backend-orders' && account) {
+  view = (
+    <CourierOrders
+      onBack={() => setScreen('backend-home')}
+    />
+  )
+}
+else if (backendMode && screen === 'backend-deals' && account) {
+  view = (
+    <BackendDeals
+      ui={agreementUi}
+      onBack={() => setScreen('backend-home')}
+    />
+  )
+}
+  else if (screen === 'intro') view = <Intro onRegister={() => { setAuthMode('register'); setScreen('auth') }} onLogin={() => { setAuthMode('login'); setScreen('auth') }} />
+  else if (screen === 'auth') view = <Auth mode={authMode} setMode={setAuthMode} onBack={() => setScreen('intro')} onRegister={register} onLogin={login} initialEmail={loginEmail} registrationNotice={registrationNotice} />
   else if (screen === 'confirmation') view = <Confirmation phone={pending?.phone} onBack={() => setScreen('auth')} onConfirm={() => { const verified = { ...pending, phoneVerified: true }; localStorage.setItem(`passby-account:${verified.email}`, JSON.stringify(verified)); localStorage.setItem(`passby-progress:${verified.email}`, JSON.stringify(progressEmpty)); setLoginEmail(verified.email); setRegistrationNotice(true); setPending(null); setAccount(null); setProgress({ ...progressEmpty }); setAuthMode('login'); setScreen('auth') }} />
   else if (screen === 'home' || screen === 'registered-home') view = <Home account={account || { fullName: 'Ярослав Коваленко' }} progress={progress} open={open} onProfile={() => setScreen('profile')} onOrder={() => toast('Деталі замовлення поки недоступні.')} toast={toast} searchResults={searchResults} onSearch={() => setScreen('search')} onClearSearch={() => setSearchResults(null)} isRegistered={screen === 'registered-home'} />
   else if (screen === 'verification') view = <Verification account={account || { fullName: 'Користувач' }} progress={progress} onBack={goHome} onUpdate={saveProgress} />
@@ -357,5 +742,5 @@ export default function App() {
   else if (screen === 'role') view = <Role current={progress.role} onBack={goHome} onSave={role => saveProgress({ role })} />
   else if (screen === 'profile') view = <Profile account={account || { fullName: 'Ярослав Коваленко', email: 'yaroslav.k@gmail.com', phone: '+380 (67) 123-45-67' }} progress={progress} onBack={goHome} open={open} onLogout={() => { setAccount(null); setProgress(progressEmpty); setScreen('intro') }} onToast={toast} onRoleChange={updateProfileRole} />
   else if (screen === 'search') view = <Search onBack={goHome} toast={toast} onSearchResults={(items, route) => setSearchResults({ items, route, key: `search-${Date.now()}` })} />
-  return <div className="app-shell">{view}{toastText && <div className="toast" role="status">{toastText}</div>}</div>
+  return <div className="app-shell">{view}{agreementDemoEnabled && !screen.startsWith('agreement-') && <button className="agreement-demo-entry" onClick={() => setScreen('agreement-chat')}>Демо · угода</button>}{toastText && <div className="toast" role="status">{toastText}</div>}</div>
 }

@@ -1,0 +1,333 @@
+
+/* Загальна структура QR-екранів */
+
+.qr-screen {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: #f5f7fa;
+  color: #101828;
+}
+
+.qr-screen-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 14px;
+  padding: 20px 16px;
+}
+
+.qr-step-label {
+  color: #2563ff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+
+.qr-screen h1 {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.35;
+  font-weight: 700;
+  color: #101828;
+}
+
+.qr-description {
+  margin: 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* Інформація про посилку */
+
+.qr-order-card {
+  padding: 16px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.qr-order-card h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.qr-order-card p {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.qr-order-card small {
+  color: #64748b;
+  font-size: 12px;
+}
+
+/* Картка QR-коду */
+
+.qr-code-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 24px 16px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  text-align: center;
+}
+
+.qr-code-card h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.qr-image {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.qr-image svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.qr-code-value {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 1px;
+}
+
+.qr-waiting {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #2563ff;
+  font-size: 12px;
+}
+
+/* Попередження та помилки */
+
+.qr-warning {
+  padding: 12px;
+  border: 1px solid #fde68a;
+  border-radius: 10px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.qr-error {
+  padding: 12px;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 12px;
+}
+
+/* Екран сканування */
+
+.qr-screen h1.qr-scanner-title {
+  font-size: 18px;
+  line-height: 1.4;
+}
+
+.qr-scanner {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1.1;
+  margin: 28px auto;
+  overflow: hidden;
+  border-radius: 16px;
+  background: #555555;
+}
+
+/* Зображення котика */
+
+.qr-camera-placeholder {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center bottom;
+}
+
+/* Відео з камери */
+
+.qr-camera-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Затемнення камери */
+
+.qr-scanner::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Рамка сканування */
+
+.qr-scanner-frame {
+  position: absolute;
+  top: 10%;
+  left: 12%;
+  width: 76%;
+  height: 70%;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.qr-corner {
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  border-color: #ffffff;
+  border-style: solid;
+  border-width: 0;
+}
+
+.qr-corner.top-left {
+  top: 0;
+  left: 0;
+  border-top-width: 3px;
+  border-left-width: 3px;
+  border-top-left-radius: 9px;
+}
+
+.qr-corner.top-right {
+  top: 0;
+  right: 0;
+  border-top-width: 3px;
+  border-right-width: 3px;
+  border-top-right-radius: 9px;
+}
+
+.qr-corner.bottom-left {
+  bottom: 0;
+  left: 0;
+  border-bottom-width: 3px;
+  border-left-width: 3px;
+  border-bottom-left-radius: 9px;
+}
+
+.qr-corner.bottom-right {
+  bottom: 0;
+  right: 0;
+  border-bottom-width: 3px;
+  border-right-width: 3px;
+  border-bottom-right-radius: 9px;
+}
+
+/* Синя лінія сканування */
+
+.qr-scan-line {
+  position: absolute;
+  top: 50%;
+  left: 4%;
+  width: 92%;
+  height: 2px;
+  background: #60a5fa;
+  box-shadow: 0 0 8px rgba(96, 165, 250, 0.5);
+}
+
+.qr-scanner-status {
+  position: absolute;
+  bottom: 9%;
+  left: 0;
+  width: 100%;
+  z-index: 3;
+  color: #ffffff;
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Ручне введення коду */
+
+.qr-manual-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.qr-manual-card label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.qr-manual-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #101828;
+  font-size: 14px;
+}
+
+.qr-manual-input:focus {
+  outline: 2px solid #2563ff;
+  outline-offset: 1px;
+}
+
+/* Нижня частина екрана */
+
+.qr-scanner-note {
+  margin-top: auto;
+  padding: 12px 8px;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.qr-bottom-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+}
+
+.qr-bottom-actions button {
+  width: 100%;
+}
+
+.qr-agreement-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.qr-agreement-actions h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.qr-agreement-actions button {
+  width: 100%;
+}
