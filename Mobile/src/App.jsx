@@ -278,7 +278,13 @@ function Search({ onBack, toast, onSearchResults }) {
   </main>
 }
 
-export default function App() {
+export default function App({ ReviewsDemo }) {
+  return ReviewsDemo
+    ? <div className="app-shell"><ReviewsDemo PageHeader={PageHeader} Button={Button} /></div>
+    : <PassByApp />
+}
+
+function PassByApp() {
   const [screen, setScreen] = useState('intro')
   const [authMode, setAuthMode] = useState('register')
   const [account, setAccount] = useState(null)
