@@ -1,105 +1,76 @@
-using Microsoft.EntityFrameworkCore;
+using System.Security.Cryptography;
 using PassByBack.Data;
+using PassByBack.DTO.Deals;
 using PassByBack.Models.Views;
 using static PassByBack.Data.StoredProcedureExtensions;
 
 namespace PassByBack.Services.Deals;
 
-/// <summary>Етапи посилки погодженої угоди (dbo.DeliveryStage).</summary>
-public static class DeliveryStages
+public sealed class DeliveryStageService(AppDbContext db, DealService deals, DealConfirmationCodes codes)
 {
-    public const string PickedUp = "PickedUp";
-    public const string InProgress = "InProgress";
-    public const string Delivered = "Delivered";
-    public const string Problem = "Problem";
+    public const string Handover = "Handover";
+    public const string Delivery = "Delivery";
 
-    public static readonly IReadOnlyList<string> All = [PickedUp, InProgress, Delivered, Problem];
+    public async Task<CollaborativeDealDetails> GetAsync(long userId, long dealId, CancellationToken cancellationToken) =>
+        await deals.FindVisibleAsync(userId, dealId, cancellationToken) ?? throw new DealException(DealErrors.DealNotFound);
 
-    public static bool TryNormalize(string? input, out string stage)
+    public static IReadOnlyList<DeliveryStageChangeResponse> History(CollaborativeDealDetails deal)
     {
-        stage = All.FirstOrDefault(x => string.Equals(x, input?.Trim(), StringComparison.OrdinalIgnoreCase)) ?? "";
-        return stage.Length > 0;
-    }
-}
-
-/// <summary>
-/// Збереження етапів доставки та історії їх змін.
-///
-/// Журнал dbo.DealDeliveryStageChange змінює лише процедура ChangeDealDeliveryStage:
-/// вона перевіряє учасника, стан угоди та допустимий перехід і записує час,
-/// виконавця й причину проблеми. Поточний етап — останній запис журналу.
-/// Backend додатково перевіряє код передачі посилки для етапу PickedUp.
-/// </summary>
-public sealed class DeliveryStageService(
-    AppDbContext db,
-    DealService deals,
-    DealConfirmationService confirmations,
-    DealConfirmationCodes codes)
-{
-    public async Task<IReadOnlyList<DealDeliveryStageHistory>> GetHistoryAsync(
-        long userId, long dealId, CancellationToken cancellationToken)
-    {
-        _ = await deals.FindVisibleAsync(userId, dealId, cancellationToken)
-            ?? throw new DealException(DealErrors.DealNotFound);
-
-        return await DealService.ReadAsync(() => db.DealDeliveryStageHistory.AsNoTracking()
-            .Where(x => x.CollaborativeDealId == dealId)
-            .OrderBy(x => x.StageSequence)
-            .ToListAsync(cancellationToken));
+        var history = new List<DeliveryStageChangeResponse>(2);
+        if (deal.IsHandoverConfirmed && deal.HandoverConfirmedAtUtc is DateTime handover &&
+            deal.HandoverConfirmedByUserId is long handoverBy)
+            history.Add(new(1, null, Handover, handover, handoverBy));
+        if (deal.IsDeliveryConfirmed && deal.DeliveryConfirmedAtUtc is DateTime delivery &&
+            deal.DeliveryConfirmedByUserId is long deliveryBy)
+            history.Add(new(2, deal.IsHandoverConfirmed ? Handover : null, Delivery, delivery, deliveryBy));
+        return history;
     }
 
-    /// <summary>Поточний етап або null, якщо посилку ще не передано кур'єру.</summary>
-    public async Task<(CollaborativeDealDetails Deal, DealDeliveryStageHistory? Current)> GetCurrentAsync(
-        long userId, long dealId, CancellationToken cancellationToken)
+    public async Task<DeliveryStageChangeResponse> ChangeAsync(long userId, long dealId, string stageCode,
+        string? pickupCode, CancellationToken cancellationToken)
     {
-        var deal = await deals.FindVisibleAsync(userId, dealId, cancellationToken)
-            ?? throw new DealException(DealErrors.DealNotFound);
-
-        var current = await DealService.ReadAsync(() => db.DealDeliveryStageHistory.AsNoTracking()
-            .Where(x => x.CollaborativeDealId == dealId && x.IsCurrent)
-            .SingleOrDefaultAsync(cancellationToken));
-
-        return (deal, current);
-    }
-
-    /// <summary>
-    /// Перехід на новий етап. Для PickedUp кур'єр передає код, який йому показує відправник.
-    /// </summary>
-    public async Task<DealDeliveryStageHistory> ChangeAsync(
-        long userId, long dealId, string stageCode, string? problemReason, string? pickupCode,
-        CancellationToken cancellationToken)
-    {
-        var deal = await deals.FindVisibleAsync(userId, dealId, cancellationToken)
-            ?? throw new DealException(DealErrors.DealNotFound);
-
-        if (!DeliveryStages.TryNormalize(stageCode, out var stage))
-        {
+        if (!string.Equals(stageCode, Handover, StringComparison.OrdinalIgnoreCase))
             throw new DealException(DealErrors.InvalidStage);
-        }
+        var (deal, _) = await ConfirmAsync(userId, dealId, Handover, pickupCode, cancellationToken);
+        return History(deal).Single(x => x.Stage == Handover);
+    }
 
-        if (stage == DeliveryStages.PickedUp &&
-            deal.DelivererUserId == userId &&
-            deal.DealExecutionStatusCode == "AwaitingHandover")
+    internal async Task<(CollaborativeDealDetails Deal, bool WasRecorded)> ConfirmAsync(long userId, long dealId,
+        string stage, string? suppliedCode, CancellationToken cancellationToken)
+    {
+        var deal = await GetAsync(userId, dealId, cancellationToken);
+        if (deal.AuthorDelivererUserId != userId)
+            throw new DealException(DealErrors.DelivererOnly);
+
+        if (stage == Handover ? deal.IsHandoverConfirmed : deal.IsDeliveryConfirmed)
+            return (deal, false);
+
+        // Процедура одночасно перевіряє особу кур'єра, стан угоди та доступність секрету.
+        var encrypted = await DealService.RunAsync(() => db.ExecuteProcedureAsync(
+            "dbo.GetDealDeliverySecretForVerification",
+            [BigIntParameter("@NegotiationId", dealId), BigIntParameter("@ActorUserId", userId),
+                VarCharParameter("@StageCode", stage, 16)],
+            reader => reader.GetFieldValue<byte[]>(reader.GetOrdinal("confirmationTokenEncrypted")), cancellationToken));
+
+        bool matches;
+        try
         {
-            var stored = await confirmations.GetStoredCodesAsync(dealId, cancellationToken);
-            if (!codes.Matches(stored.Pickup, pickupCode))
-            {
-                throw new DealException(DealErrors.InvalidPickupCode);
-            }
+            matches = codes.Matches(encrypted, suppliedCode);
         }
+        catch (CryptographicException)
+        {
+            throw new DealException(DealErrors.CodesNotAvailable);
+        }
+        if (!matches)
+            throw new DealException(stage == Handover ? DealErrors.InvalidPickupCode : DealErrors.InvalidDeliveryCode);
 
-        var changeId = await DealService.RunAsync(() => db.ExecuteProcedureAsync(
-            "dbo.ChangeDealDeliveryStage",
-            [
-                BigIntParameter("@CollaborativeDealId", dealId),
-                BigIntParameter("@ActorUserId", userId),
-                VarCharParameter("@NewStageCode", stage, 64),
-                NVarCharParameter("@ProblemReason", problemReason, 1000)
-            ],
-            reader => reader.GetInt64(reader.GetOrdinal("dealDeliveryStageChangeId")),
-            cancellationToken));
+        // Передаємо саме перевірений шифротекст. Нове шифрування створило б інший nonce.
+        await DealService.RunAsync(() => db.ExecuteProcedureAsync(
+            stage == Handover ? "dbo.ConfirmDealHandover" : "dbo.ConfirmDealDelivery",
+            [BigIntParameter("@NegotiationId", dealId), BigIntParameter("@ActorUserId", userId),
+                VarBinaryParameter("@VerifiedTokenEncrypted", encrypted)],
+            reader => reader.GetString(reader.GetOrdinal("dealExecutionStatusCode")), cancellationToken));
 
-        return await DealService.ReadAsync(() => db.DealDeliveryStageHistory.AsNoTracking()
-            .SingleAsync(x => x.DealDeliveryStageChangeId == changeId, cancellationToken));
+        return (await GetAsync(userId, dealId, cancellationToken), true);
     }
 }

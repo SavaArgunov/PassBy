@@ -9,6 +9,12 @@
   </PropertyGroup>
 
     <ItemGroup>
+      <Compile Remove="tests/**/*.cs" />
+      <Content Remove="tests/**" />
+      <InternalsVisibleTo Include="PassByBack.Deals.Tests" />
+    </ItemGroup>
+
+    <ItemGroup>
       <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="9.*" />
       <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="9.*">
         <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>

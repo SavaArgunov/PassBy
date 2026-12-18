@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PassByBack.Authorization;
+using PassByBack.Models.DelivererOrders;
 using PassByBack.Services;
 
 namespace PassByBack.Controllers;
@@ -21,6 +22,8 @@ public class DelivererOrderSearchController : ControllerBase
 
     [HttpGet]
     public async Task<IActionResult> Search(
+        [FromQuery] DelivererOrderSearchRequest filters,
+
         [FromQuery]
         [Range(1, 1000000)]
         int page = 1,
@@ -42,6 +45,7 @@ public class DelivererOrderSearchController : ControllerBase
             userId,
             page,
             pageSize,
+            filters,
             cancellationToken);
 
         return Ok(result);

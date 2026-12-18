@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using PassByBack.Data;
@@ -7,237 +8,220 @@ using static PassByBack.Data.StoredProcedureExtensions;
 
 namespace PassByBack.Services.Deals;
 
-/// <summary>
-/// Угода між кур'єром і замовником (dbo.CollaborativeDeal).
-///
-/// Умови угоди, їхні редакції та правила змін зберігає й перевіряє БД:
-/// CreateCollaborativeDeal, UpdateCollaborativeDealDraft, FailCollaborativeDeal
-/// та тригери CollaborativeDeal. Сервіс лише передає дії користувача
-/// процедурам і читає результат із vCollaborativeDealDetails.
-/// </summary>
 public sealed class DealService(AppDbContext db)
 {
     public async Task<DealResponse> CreateAsync(
         long userId, CreateDealRequest request, CancellationToken cancellationToken)
     {
-        long? senderUserId = request.SenderUserId;
-        long? receiverUserId = request.ReceiverUserId;
-
-        if (senderUserId is null || receiverUserId is null)
-        {
-            var requesterUserId = await GetInteractionRequesterAsync(
-                request.InteractionContextId, cancellationToken);
-
-            senderUserId ??= requesterUserId;
-            receiverUserId ??= requesterUserId;
-        }
-
-        var dealId = await RunAsync(() => db.ExecuteProcedureAsync(
-            "dbo.CreateCollaborativeDeal",
-            [
-                BigIntParameter("@InteractionContextId", request.InteractionContextId),
-                BigIntParameter("@ActorUserId", userId),
-                FloatParameter("@ReceivingLatitude", request.ReceivingLatitude!.Value),
-                FloatParameter("@ReceivingLongitude", request.ReceivingLongitude!.Value),
-                FloatParameter("@DestinationLatitude", request.DestinationLatitude!.Value),
-                FloatParameter("@DestinationLongitude", request.DestinationLongitude!.Value),
-                DecimalParameter("@FinalPriceWithoutCommission",
-                    request.FinalPriceWithoutCommission!.Value, 18, 2),
-                BigIntParameter("@SenderUserId", senderUserId),
-                BigIntParameter("@ReceiverUserId", receiverUserId)
-            ],
-            reader => reader.GetInt64(reader.GetOrdinal("collaborativeDealId")),
-            cancellationToken));
-
+        _ = await FindInteractionRoleAsync(userId, request.InteractionContextId, cancellationToken);
+        var dealId = await ProposeAsync(userId, request.InteractionContextId, request, null, cancellationToken);
         return await GetRequiredAsync(userId, dealId, cancellationToken);
     }
 
-    public async Task<DealResponse?> GetAsync(
-        long userId, long dealId, CancellationToken cancellationToken)
+    public async Task<DealResponse?> GetAsync(long userId, long dealId, CancellationToken cancellationToken)
     {
-        var deal = await FindVisibleAsync(userId, dealId, cancellationToken);
+        var deal = await FindVisibleReadAsync(userId, dealId, cancellationToken);
         return deal is null ? null : ToResponse(deal, userId);
     }
 
-    public async Task<IReadOnlyList<DealResponse>> GetAllAsync(
-        long userId, bool? active, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<DealResponse>> GetAllAsync(long userId, bool? active, CancellationToken cancellationToken)
     {
-        var query = VisibleTo(userId);
-
-        if (active is not null)
-        {
-            query = query.Where(x => x.IsActive == active.Value);
-        }
-
-        var deals = await ReadAsync(() => query
-            .OrderByDescending(x => x.CreatedAtUtc)
-            .ThenByDescending(x => x.CollaborativeDealId)
-            .ToListAsync(cancellationToken));
-
-        return deals.Select(x => ToResponse(x, userId)).ToList();
+        var rows = await ReadAsync(() => VisibleTo(userId, active: active).ToListAsync(cancellationToken), cancellationToken);
+        return rows.Select(x => ToResponse(x, userId)).ToList();
     }
 
-    public async Task<DealResponse> UpdateTermsAsync(
-        long userId, long dealId, UpdateDealTermsRequest request, CancellationToken cancellationToken)
+    public async Task<DealResponse> UpdateTermsAsync(long userId, long dealId, UpdateDealTermsRequest request,
+        CancellationToken cancellationToken)
     {
         var current = await FindContractingAsync(userId, dealId, cancellationToken);
-
-        await RunAsync(() => db.ExecuteProcedureAsync(
-            "dbo.UpdateCollaborativeDealDraft",
-            [
-                BigIntParameter("@CollaborativeDealId", dealId),
-                BigIntParameter("@ActorUserId", userId),
-                BigIntParameter("@ExpectedTermsRevision", request.ExpectedTermsRevision),
-                FloatParameter("@ReceivingLatitude", request.ReceivingLatitude!.Value),
-                FloatParameter("@ReceivingLongitude", request.ReceivingLongitude!.Value),
-                FloatParameter("@DestinationLatitude", request.DestinationLatitude!.Value),
-                FloatParameter("@DestinationLongitude", request.DestinationLongitude!.Value),
-                DecimalParameter("@FinalPriceWithoutCommission",
-                    request.FinalPriceWithoutCommission!.Value, 18, 2),
-                BigIntParameter("@SenderUserId", request.SenderUserId ?? current.SenderUserId),
-                BigIntParameter("@ReceiverUserId", request.ReceiverUserId ?? current.ReceiverUserId)
-            ],
-            reader => reader.GetInt64(reader.GetOrdinal("termsRevision")),
-            cancellationToken));
-
+        var revisionId = RequireRevision(current, request.ExpectedRevisionId, request.ExpectedTermsRevision);
+        await ProposeAsync(userId, current.InteractionContextId, request, revisionId, cancellationToken);
         return await GetRequiredAsync(userId, dealId, cancellationToken);
     }
 
-    /// <summary>Скасування чернетки однією зі сторін (Draft → Failed).</summary>
-    public async Task<DealResponse> CancelDraftAsync(
-        long userId, long dealId, CancellationToken cancellationToken)
+    private Task<long> ProposeAsync(long userId, long interactionContextId, DealTermsRequest request,
+        long? expectedRevisionId, CancellationToken cancellationToken) => RunAsync(() => db.ExecuteProcedureAsync(
+        "dbo.ProposeDealRevision",
+        [
+            BigIntParameter("@InteractionContextId", interactionContextId),
+            BigIntParameter("@ActorUserId", userId),
+            NVarCharParameter("@ChangesJson", BuildChanges(request), -1),
+            BigIntParameter("@ExpectedRevisionId", expectedRevisionId)
+        ],
+        reader => reader.GetInt64(reader.GetOrdinal("negotiationId")),
+        cancellationToken));
+
+    internal static string BuildChanges(DealTermsRequest request)
+    {
+        var changes = new Dictionary<string, object>();
+        if (request.ReceivingLatitude is double lat && request.ReceivingLongitude is double lon)
+            changes["receivingCoordinates"] = FormattableString.Invariant($"POINT ({lon:R} {lat:R})");
+        if (request.DestinationLatitude is double destLat && request.DestinationLongitude is double destLon)
+            changes["destinationCoordinates"] = FormattableString.Invariant($"POINT ({destLon:R} {destLat:R})");
+        if (request.FinalPriceWithoutCommission is decimal price)
+            changes["PriceWithoutCommission"] = price;
+        if (request.SenderParticipantId is long sender)
+            changes["Sender"] = sender;
+        if (request.ReceiverParticipantId is long receiver)
+            changes["Receiver"] = receiver;
+        return JsonSerializer.Serialize(changes);
+    }
+
+    /// <summary>Порівнює редакцію, яку бачив клієнт, і передає її фактичний revisionId процедурі.</summary>
+    internal static long RequireRevision(CollaborativeDealDetails deal, long? expectedRevisionId, long? expectedTermsRevision)
+    {
+        if (expectedRevisionId is null && expectedTermsRevision is null)
+            throw new DealException(DealErrors.RevisionRequired);
+        if (deal.LatestRevisionId is not long revisionId ||
+            (expectedRevisionId is not null && expectedRevisionId != revisionId) ||
+            (expectedTermsRevision is not null && expectedTermsRevision != deal.TermsRevision))
+            throw new DealException(DealErrors.TermsRevisionOutdated);
+        return revisionId;
+    }
+
+    public async Task<DealResponse> CancelAsync(long userId, long dealId, CancellationToken cancellationToken)
     {
         _ = await FindContractingAsync(userId, dealId, cancellationToken);
-
         await RunAsync(() => db.ExecuteProcedureAsync(
             "dbo.FailCollaborativeDeal",
-            [
-                BigIntParameter("@CollaborativeDealId", dealId),
-                BigIntParameter("@ActorUserId", userId)
-            ],
-            reader => reader.GetString(reader.GetOrdinal("dealExecutionStatusCode")),
-            cancellationToken));
-
+            [BigIntParameter("@CollaborativeDealId", dealId), BigIntParameter("@ActorUserId", userId)],
+            reader => reader.GetString(reader.GetOrdinal("dealExecutionStatusCode")), cancellationToken));
         return await GetRequiredAsync(userId, dealId, cancellationToken);
     }
 
-    internal IQueryable<CollaborativeDealDetails> VisibleTo(long userId) =>
-        db.CollaborativeDealDetails.AsNoTracking().Where(x =>
-            x.DelivererUserId == userId ||
-            x.DeliveryRequesterUserId == userId ||
-            x.SenderUserId == userId ||
-            x.ReceiverUserId == userId);
-
-    internal Task<CollaborativeDealDetails?> FindVisibleAsync(
-        long userId, long dealId, CancellationToken cancellationToken) =>
-        ReadAsync(() => VisibleTo(userId).SingleOrDefaultAsync(x => x.CollaborativeDealId == dealId, cancellationToken));
-
-    /// <summary>
-    /// Угода, яку користувач може змінювати: він кур'єр або замовник.
-    /// Відправник/отримувач-третя особа бачить угоду, але не керує нею (403);
-    /// для сторонніх угода не існує (404).
-    /// </summary>
-    internal async Task<CollaborativeDealDetails> FindContractingAsync(
-        long userId, long dealId, CancellationToken cancellationToken)
+    public async Task<CreateDealParticipantResponse> CreateParticipantAsync(long userId, long interactionContextId,
+        CreateDealParticipantRequest request, CancellationToken cancellationToken)
     {
-        var deal = await FindVisibleAsync(userId, dealId, cancellationToken)
-            ?? throw new DealException(DealErrors.DealNotFound);
+        var role = await FindInteractionRoleAsync(userId, interactionContextId, cancellationToken);
+        if (role != DealParticipantRoles.DeliveryRequester)
+            throw new DealException(DealErrors.RequesterOnly);
 
-        return deal.DelivererUserId == userId || deal.DeliveryRequesterUserId == userId
-            ? deal
-            : throw new DealException(DealErrors.NotContractingParty);
+        return await RunAsync(() => db.ExecuteProcedureAsync(
+            "dbo.CreateDealParticipant",
+            [
+                BigIntParameter("@InteractionContextId", interactionContextId),
+                BigIntParameter("@ActorUserId", userId),
+                VarCharParameter("@ParticipantSourceCode", request.ParticipantSourceCode, 64),
+                BigIntParameter("@TrustedConnectionId", request.TrustedConnectionId),
+                NVarCharParameter("@PhoneNumber", request.PhoneNumber, 4000)
+            ],
+            reader => new CreateDealParticipantResponse(
+                reader.GetInt64(reader.GetOrdinal("participantId")),
+                reader.GetString(reader.GetOrdinal("participantSourceCode")),
+                reader.GetString(reader.GetOrdinal("participantStatusCode")),
+                reader.GetInt64(reader.GetOrdinal("requesterUserId")),
+                reader.IsDBNull(reader.GetOrdinal("trustedConnectionId")) ? null : reader.GetInt64(reader.GetOrdinal("trustedConnectionId")),
+                reader.IsDBNull(reader.GetOrdinal("phoneParticipantId")) ? null : reader.GetInt64(reader.GetOrdinal("phoneParticipantId"))),
+            cancellationToken));
     }
 
-    internal async Task<DealResponse> GetRequiredAsync(
-        long userId, long dealId, CancellationToken cancellationToken) =>
-        await GetAsync(userId, dealId, cancellationToken)
-        ?? throw new DealException(DealErrors.DealNotFound);
+    // Перевірка права доступу перед викликом процедури, щоб не розкривати стан чужої взаємодії.
+    private async Task<string> FindInteractionRoleAsync(long userId, long interactionContextId, CancellationToken cancellationToken)
+    {
+        var roles = await ReadAsync(() => db.Database.SqlQuery<string>($"""
+            SELECT DISTINCT interactionParticipantRoleCode AS [Value]
+            FROM dbo.vInteractionParticipant
+            WHERE interactionContextId = {interactionContextId}
+              AND userId = {userId}
+              AND participantStatusCode = 'Active'
+              AND interactionParticipantRoleCode IN ('Deliverer', 'DeliveryRequester')
+            """).ToListAsync(cancellationToken), cancellationToken);
+        return roles.Count == 1 ? roles[0] : throw new DealException(DealErrors.InteractionNotFound);
+    }
 
-    /// <summary>
-    /// Читання, яке повторюється, якщо SQL Server обрав його жертвою deadlock (1205).
-    /// Без READ_COMMITTED_SNAPSHOT читання представлень угоди конкурує з процедурами,
-    /// що щойно змінили угоду; втрачати через це вже збережений результат не можна.
-    /// </summary>
-    internal static async Task<T> ReadAsync<T>(Func<Task<T>> read)
+    public async Task<DealResponse> SelectPaymentMethodAsync(long userId, long dealId, long paymentMethodId,
+        CancellationToken cancellationToken)
+    {
+        _ = await FindContractingAsync(userId, dealId, cancellationToken);
+        await RunAsync(() => db.ExecuteProcedureAsync(
+            "dbo.SelectDealPaymentMethod",
+            [BigIntParameter("@NegotiationId", dealId), BigIntParameter("@ActorUserId", userId),
+                BigIntParameter("@PaymentMethodId", paymentMethodId)],
+            reader => reader.GetInt64(reader.GetOrdinal("choicedPaymentMethodId")), cancellationToken));
+        return await GetRequiredAsync(userId, dealId, cancellationToken);
+    }
+
+    private sealed record DealRead(CollaborativeDealDetails Deal, long? SenderUserId, long? ReceiverUserId);
+
+    // Авторизація та ідентичність поточних учасників читаються разом з умовами.
+    private IQueryable<DealRead> VisibleTo(long userId, long? dealId = null, bool? active = null) =>
+        from deal in db.CollaborativeDealDetails.AsNoTracking()
+        where (dealId == null || deal.NegotiationId == dealId) && (active == null || deal.IsActive == active)
+        join sender in db.DealParticipantDetails.AsNoTracking().Where(p => p.ParticipantRoleCode == "Sender")
+            on new { deal.NegotiationId, ParticipantId = deal.SenderParticipantId }
+            equals new { sender.NegotiationId, ParticipantId = (long?)sender.ParticipantId } into senders
+        from sender in senders.DefaultIfEmpty()
+        join receiver in db.DealParticipantDetails.AsNoTracking().Where(p => p.ParticipantRoleCode == "Receiver")
+            on new { deal.NegotiationId, ParticipantId = deal.ReceiverParticipantId }
+            equals new { receiver.NegotiationId, ParticipantId = (long?)receiver.ParticipantId } into receivers
+        from receiver in receivers.DefaultIfEmpty()
+        where deal.AuthorDelivererUserId == userId || deal.AuthorDeliveryRequesterUserId == userId ||
+              (sender.UserId == userId && sender.ParticipantStatusCode == "Active") ||
+              (receiver.UserId == userId && receiver.ParticipantStatusCode == "Active")
+        orderby deal.CreatedAtUtc descending, deal.NegotiationId descending
+        select new DealRead(deal, sender.UserId, receiver.UserId);
+
+    private Task<DealRead?> FindVisibleReadAsync(long userId, long dealId, CancellationToken cancellationToken) =>
+        ReadAsync(() => VisibleTo(userId, dealId).SingleOrDefaultAsync(cancellationToken),
+            cancellationToken);
+
+    internal async Task<CollaborativeDealDetails?> FindVisibleAsync(long userId, long dealId, CancellationToken cancellationToken) =>
+        (await FindVisibleReadAsync(userId, dealId, cancellationToken))?.Deal;
+
+    internal async Task<CollaborativeDealDetails> FindContractingAsync(long userId, long dealId, CancellationToken cancellationToken)
+    {
+        var deal = await FindVisibleAsync(userId, dealId, cancellationToken) ?? throw new DealException(DealErrors.DealNotFound);
+        return deal.AuthorDelivererUserId == userId || deal.AuthorDeliveryRequesterUserId == userId
+            ? deal : throw new DealException(DealErrors.NotContractingParty);
+    }
+
+    internal async Task<DealResponse> GetRequiredAsync(long userId, long dealId, CancellationToken cancellationToken) =>
+        await GetAsync(userId, dealId, cancellationToken) ?? throw new DealException(DealErrors.DealNotFound);
+
+    private static async Task<T> ReadAsync<T>(Func<Task<T>> read, CancellationToken cancellationToken)
     {
         for (var attempt = 1; ; attempt++)
         {
-            try
-            {
-                return await read();
-            }
+            try { return await read(); }
             catch (SqlException ex) when (ex.Number == 1205 && attempt < 3)
             {
-                await Task.Delay(50 * attempt);
+                await Task.Delay(50 * attempt, cancellationToken);
             }
         }
     }
 
-    /// <summary>Виконує дію над БД, перетворюючи відомі помилки процедур на DealException.</summary>
     internal static async Task<T> RunAsync<T>(Func<Task<T>> action)
     {
-        try
-        {
-            return await action();
-        }
+        try { return await action(); }
         catch (SqlException ex) when (DealErrors.FromSql(ex) is not null)
         {
             throw new DealException(DealErrors.FromSql(ex)!);
         }
     }
 
-    internal static DealResponse ToResponse(CollaborativeDealDetails deal, long userId)
+    private static DealResponse ToResponse(DealRead row, long userId)
     {
+        var deal = row.Deal;
         var roles = new List<string>(2);
-        if (deal.DelivererUserId == userId) roles.Add(DealParticipantRoles.Deliverer);
-        if (deal.DeliveryRequesterUserId == userId) roles.Add(DealParticipantRoles.DeliveryRequester);
-        if (deal.SenderUserId == userId) roles.Add(DealParticipantRoles.Sender);
-        if (deal.ReceiverUserId == userId) roles.Add(DealParticipantRoles.Receiver);
+        if (deal.AuthorDelivererUserId == userId) roles.Add(DealParticipantRoles.Deliverer);
+        if (deal.AuthorDeliveryRequesterUserId == userId) roles.Add(DealParticipantRoles.DeliveryRequester);
+        if (row.SenderUserId == userId && deal.SenderParticipantStatusCode == "Active") roles.Add(DealParticipantRoles.Sender);
+        if (row.ReceiverUserId == userId && deal.ReceiverParticipantStatusCode == "Active") roles.Add(DealParticipantRoles.Receiver);
 
-        return new DealResponse(
-            deal.CollaborativeDealId,
-            deal.InteractionContextId,
-            deal.DelivererIntentId,
+        return new DealResponse(deal.NegotiationId, deal.InteractionContextId, deal.DelivererIntentId,
             deal.DeliveryRequesterIntentId,
-            new DealParticipants(
-                deal.DelivererUserId,
-                deal.DeliveryRequesterUserId,
-                deal.SenderUserId,
-                deal.ReceiverUserId),
-            new DealTerms(
-                deal.ReceivingCoordinates.Y,
-                deal.ReceivingCoordinates.X,
-                deal.DestinationCoordinates.Y,
-                deal.DestinationCoordinates.X,
-                deal.FinalPriceWithoutCommission,
-                deal.SenderUserId,
-                deal.ReceiverUserId),
-            deal.TermsRevision,
-            deal.LastProposedByUserId,
-            deal.DealExecutionStatusCode,
-            deal.IsAgreed,
-            deal.AgreedAtUtc,
-            deal.IsActive,
-            deal.IsFinalized,
-            deal.CreatedAtUtc,
-            roles);
-    }
-
-    private async Task<long> GetInteractionRequesterAsync(
-        long interactionContextId, CancellationToken cancellationToken)
-    {
-        var requesterUserId = await db.Database
-            .SqlQuery<long>($"""
-                SELECT r.authorDeliveryRequesterUserId AS [Value]
-                FROM dbo.InteractionContext AS ic
-                INNER JOIN dbo.DeliveryRequesterIntent AS r
-                    ON r.deliveryRequesterIntentId = ic.deliveryRequesterIntentId
-                WHERE ic.interactionContextId = {interactionContextId}
-                """)
-            .ToListAsync(cancellationToken);
-
-        return requesterUserId.Count == 1
-            ? requesterUserId[0]
-            : throw new DealException(DealErrors.InteractionNotFound);
+            new DealParticipants(deal.AuthorDelivererUserId, deal.AuthorDeliveryRequesterUserId,
+                row.SenderUserId, row.ReceiverUserId, deal.SenderParticipantId, deal.ReceiverParticipantId,
+                deal.SenderParticipantStatusCode, deal.ReceiverParticipantStatusCode, deal.AreDeliveryParticipantsActive),
+            new DealTerms(deal.ReceivingCoordinates?.Y, deal.ReceivingCoordinates?.X,
+                deal.DestinationCoordinates?.Y, deal.DestinationCoordinates?.X, deal.FinalPriceWithoutCommission,
+                row.SenderUserId, row.ReceiverUserId, deal.SenderParticipantId, deal.ReceiverParticipantId, deal.Currency),
+            deal.TermsRevision, deal.LatestRevisionId, deal.LastProposedByUserId, deal.LastProposedAtUtc,
+            deal.DealExecutionStatusCode, deal.IsAgreed, deal.AgreedAtUtc, deal.IsActive, deal.IsFinalized,
+            deal.CreatedAtUtc, deal.CancelledAtUtc, deal.CancelledByUserId, deal.HasDealInconsistency, deal.IsExecutionBlocked,
+            new DealPaymentState(deal.RelevantCommissionRate, deal.CommissionAmount, deal.FinalPriceWithCommission,
+                deal.IsDeliveryRequesterPaymentMethodSelected, deal.IsDelivererPaymentMethodSelected,
+                deal.IsAuthorizationSucceeded, deal.IsSettlementSucceeded, deal.IsCourierPayoutSucceeded,
+                deal.IsPaymentOutcomeUncertain, deal.HasPaymentInconsistency, deal.NextPaymentOperationCode), roles);
     }
 }

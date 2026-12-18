@@ -3,53 +3,85 @@ using System.Text.Json.Serialization;
 
 namespace PassByBack.DTO.Deals;
 
-/// <summary>
-/// Пропозиція умов нової угоди в межах погодженої (Mutual) взаємодії.
-/// Автор пропозиції автоматично погоджується з нею.
-/// Якщо відправника чи отримувача не вказано, ним стає замовник.
-/// </summary>
-[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record CreateDealRequest(
-    [Range(typeof(long), "1", "9223372036854775807")] long InteractionContextId,
-    [Required, Range(-90, 90)] double? ReceivingLatitude,
-    [Required, Range(-180, 180)] double? ReceivingLongitude,
-    [Required, Range(-90, 90)] double? DestinationLatitude,
-    [Required, Range(-180, 180)] double? DestinationLongitude,
-    [Required, Range(typeof(decimal), "0", "9999999999999999.99")] decimal? FinalPriceWithoutCommission,
-    [Range(typeof(long), "1", "9223372036854775807")] long? SenderUserId = null,
-    [Range(typeof(long), "1", "9223372036854775807")] long? ReceiverUserId = null);
+/// <summary>Зміни умов. Відсутні поля не змінюються; координати передаються парами.</summary>
+public abstract class DealTermsRequest : IValidatableObject
+{
+    [Range(-90, 90)] public double? ReceivingLatitude { get; init; }
+    [Range(-180, 180)] public double? ReceivingLongitude { get; init; }
+    [Range(-90, 90)] public double? DestinationLatitude { get; init; }
+    [Range(-180, 180)] public double? DestinationLongitude { get; init; }
+    [Range(typeof(decimal), "0.01", "9999999999999999.99", ParseLimitsInInvariantCulture = true,
+        ConvertValueInInvariantCulture = true)]
+    public decimal? FinalPriceWithoutCommission { get; init; }
+    [Range(typeof(long), "1", "9223372036854775807")] public long? SenderParticipantId { get; init; }
+    [Range(typeof(long), "1", "9223372036854775807")] public long? ReceiverParticipantId { get; init; }
 
-/// <summary>
-/// Нова редакція умов чернетки. Попередня редакція зберігається
-/// в історії угоди, а погодження іншої сторони скидається.
-/// ExpectedTermsRevision захищає від перезапису чужих змін.
-/// Не вказані відправник/отримувач залишаються без змін.
-/// </summary>
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (ReceivingLatitude.HasValue != ReceivingLongitude.HasValue ||
+            DestinationLatitude.HasValue != DestinationLongitude.HasValue)
+            yield return new ValidationResult("Both latitude and longitude must be provided for each point.");
+
+        if (FinalPriceWithoutCommission is decimal price && decimal.Round(price, 2) != price)
+            yield return new ValidationResult("Price must have at most two decimal places.", [nameof(FinalPriceWithoutCommission)]);
+
+        if (ReceivingLatitude is null && DestinationLatitude is null && FinalPriceWithoutCommission is null &&
+            SenderParticipantId is null && ReceiverParticipantId is null)
+            yield return new ValidationResult("At least one deal field must be provided.");
+    }
+}
+
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record UpdateDealTermsRequest(
-    [Range(typeof(long), "1", "9223372036854775807")] long ExpectedTermsRevision,
-    [Required, Range(-90, 90)] double? ReceivingLatitude,
-    [Required, Range(-180, 180)] double? ReceivingLongitude,
-    [Required, Range(-90, 90)] double? DestinationLatitude,
-    [Required, Range(-180, 180)] double? DestinationLongitude,
-    [Required, Range(typeof(decimal), "0", "9999999999999999.99")] decimal? FinalPriceWithoutCommission,
-    [Range(typeof(long), "1", "9223372036854775807")] long? SenderUserId = null,
-    [Range(typeof(long), "1", "9223372036854775807")] long? ReceiverUserId = null);
+public sealed class CreateDealRequest : DealTermsRequest
+{
+    [Range(typeof(long), "1", "9223372036854775807")]
+    public long InteractionContextId { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed class UpdateDealTermsRequest : DealTermsRequest
+{
+    [Range(typeof(long), "1", "9223372036854775807")]
+    public long? ExpectedRevisionId { get; init; }
+    [Range(typeof(long), "1", "9223372036854775807")]
+    public long? ExpectedTermsRevision { get; init; }
+}
 
 public sealed record DealTerms(
-    double ReceivingLatitude,
-    double ReceivingLongitude,
-    double DestinationLatitude,
-    double DestinationLongitude,
-    decimal FinalPriceWithoutCommission,
-    long SenderUserId,
-    long ReceiverUserId);
+    double? ReceivingLatitude,
+    double? ReceivingLongitude,
+    double? DestinationLatitude,
+    double? DestinationLongitude,
+    decimal? FinalPriceWithoutCommission,
+    long? SenderUserId,
+    long? ReceiverUserId,
+    long? SenderParticipantId,
+    long? ReceiverParticipantId,
+    string Currency);
 
 public sealed record DealParticipants(
     long DelivererUserId,
     long DeliveryRequesterUserId,
-    long SenderUserId,
-    long ReceiverUserId);
+    long? SenderUserId,
+    long? ReceiverUserId,
+    long? SenderParticipantId,
+    long? ReceiverParticipantId,
+    string? SenderParticipantStatus,
+    string? ReceiverParticipantStatus,
+    bool AreDeliveryParticipantsActive);
+
+public sealed record DealPaymentState(
+    decimal? RelevantCommissionRate,
+    decimal? CommissionAmount,
+    decimal? FinalPriceWithCommission,
+    bool IsDeliveryRequesterPaymentMethodSelected,
+    bool IsDelivererPaymentMethodSelected,
+    bool IsAuthorizationSucceeded,
+    bool IsSettlementSucceeded,
+    bool IsCourierPayoutSucceeded,
+    bool IsPaymentOutcomeUncertain,
+    bool HasPaymentInconsistency,
+    string? NextPaymentOperationCode);
 
 public sealed record DealResponse(
     long DealId,
@@ -59,13 +91,20 @@ public sealed record DealResponse(
     DealParticipants Participants,
     DealTerms Terms,
     long TermsRevision,
-    long LastProposedByUserId,
-    string Status,
+    long? LatestRevisionId,
+    long? LastProposedByUserId,
+    DateTime? LastProposedAtUtc,
+    string? Status,
     bool IsAgreed,
     DateTime? AgreedAtUtc,
     bool IsActive,
     bool IsFinalized,
     DateTime CreatedAtUtc,
+    DateTime? CancelledAtUtc,
+    long? CancelledByUserId,
+    bool HasDealInconsistency,
+    bool IsExecutionBlocked,
+    DealPaymentState Payment,
     IReadOnlyList<string> MyRoles);
 
 public static class DealParticipantRoles
@@ -76,13 +115,10 @@ public static class DealParticipantRoles
     public const string Receiver = "Receiver";
 }
 
-/// <summary>
-/// Погодження поточної редакції умов. expectedTermsRevision гарантує,
-/// що користувач погоджує саме ту редакцію, яку бачив.
-/// </summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ConfirmDealRequest(
-    [Range(typeof(long), "1", "9223372036854775807")] long ExpectedTermsRevision);
+    [Range(typeof(long), "1", "9223372036854775807")] long? ExpectedRevisionId = null,
+    [Range(typeof(long), "1", "9223372036854775807")] long? ExpectedTermsRevision = null);
 
 public static class DealConfirmationStatuses
 {
@@ -92,14 +128,14 @@ public static class DealConfirmationStatuses
     public const string Cancelled = "Cancelled";
 }
 
-/// <summary>Підтвердження однієї сторони угоди.</summary>
 public sealed record PartyConfirmation(long UserId, bool Confirmed, DateTime? ConfirmedAtUtc);
 
 public sealed record DealConfirmationResponse(
     long DealId,
-    string ConfirmationStatus,
-    string DealStatus,
+    string? ConfirmationStatus,
+    string? DealStatus,
     long TermsRevision,
+    long? LatestRevisionId,
     bool IsAgreed,
     DateTime? AgreedAtUtc,
     PartyConfirmation Deliverer,
@@ -107,39 +143,39 @@ public sealed record DealConfirmationResponse(
     long? AwaitingUserId,
     bool? AlreadyConfirmed = null);
 
-/// <summary>
-/// Коди підтвердження для відправника (pickupCode) та отримувача (deliveryCode).
-/// Кожен бачить лише свій код; кур'єр кодів не отримує.
-/// </summary>
-public sealed record DealConfirmationCodesResponse(long DealId, string? PickupCode, string? DeliveryCode);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CreateDealParticipantRequest(
+    [Required, StringLength(64)] string ParticipantSourceCode,
+    [Range(typeof(long), "1", "9223372036854775807")] long? TrustedConnectionId = null,
+    [StringLength(16)] string? PhoneNumber = null);
 
-/// <summary>
-/// Зміна етапу доставки: PickedUp, InProgress або Problem.
-/// Для PickedUp кур'єр передає код, який показує відправник;
-/// для Problem обов'язкова причина.
-/// </summary>
+public sealed record CreateDealParticipantResponse(
+    long ParticipantId,
+    string ParticipantSourceCode,
+    string ParticipantStatusCode,
+    long RequesterUserId,
+    long? TrustedConnectionId,
+    long? PhoneParticipantId);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SelectDealPaymentMethodRequest(
+    [Range(typeof(long), "1", "9223372036854775807")] long PaymentMethodId);
+
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ChangeDeliveryStageRequest(
     [Required, StringLength(64)] string Stage,
-    [StringLength(1000)] string? ProblemReason = null,
     [StringLength(32)] string? PickupCode = null);
 
 public sealed record DeliveryStageChangeResponse(
-    long ChangeId,
     int Sequence,
     string? PreviousStage,
     string Stage,
     DateTime ChangedAtUtc,
-    long ChangedByUserId,
-    string? ProblemReason);
+    long ChangedByUserId);
 
-/// <summary>
-/// Поточний етап доставки. CurrentStage = null означає, що посилку
-/// ще не передано кур'єру.
-/// </summary>
 public sealed record DeliveryStageResponse(
     long DealId,
-    string DealStatus,
+    string? DealStatus,
     string? CurrentStage,
     DeliveryStageChangeResponse? LastChange);
 
@@ -147,37 +183,15 @@ public sealed record DeliveryStageHistoryResponse(
     long DealId,
     IReadOnlyList<DeliveryStageChangeResponse> Changes);
 
-/// <summary>
-/// Підтвердження вручення посилки. Кур'єр передає код,
-/// який йому показує отримувач; замовник/отримувач код не передає.
-/// </summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ConfirmDeliveryCompletionRequest(
     [StringLength(32)] string? DeliveryCode = null);
 
-public static class DeliveryCompletionStatuses
-{
-    public const string NotConfirmed = "NotConfirmed";
-    public const string AwaitingDeliverer = "AwaitingDeliverer";
-    public const string AwaitingDeliveryRequester = "AwaitingDeliveryRequester";
-    public const string Completed = "Completed";
-}
-
-public sealed record CompletionPartyConfirmation(bool Confirmed, long? ConfirmedByUserId, DateTime? ConfirmedAtUtc);
-
-/// <summary>
-/// Стан завершення доставки. Якщо підтвердила лише одна сторона,
-/// CompletionStatus = AwaitingDeliverer / AwaitingDeliveryRequester,
-/// а AwaitingParty вказує, чиє підтвердження ще потрібне.
-/// </summary>
+/// <summary>Факт вручення отримувачу, незалежно від подальшої виплати.</summary>
 public sealed record DeliveryCompletionResponse(
     long DealId,
-    string CompletionStatus,
-    string DealStatus,
+    string? DealStatus,
     bool IsCompleted,
     DateTime? CompletedAtUtc,
-    CompletionPartyConfirmation Deliverer,
-    CompletionPartyConfirmation DeliveryRequester,
-    string? AwaitingParty,
-    string? MyParty,
+    long? ConfirmedByUserId,
     bool? WasRecorded = null);

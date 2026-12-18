@@ -23,10 +23,12 @@ public class AppDbContext : DbContext
         => Set<DelivererIntentDetails>();
     public DbSet<CollaborativeDealDetails> CollaborativeDealDetails
         => Set<CollaborativeDealDetails>();
-    public DbSet<DealDeliveryStageHistory> DealDeliveryStageHistory
-        => Set<DealDeliveryStageHistory>();
-    public DbSet<DealDeliveryCompletion> DealDeliveryCompletion
-        => Set<DealDeliveryCompletion>();
+    public DbSet<DealParticipantDetails> DealParticipantDetails
+        => Set<DealParticipantDetails>();
+    public DbSet<UserActivityStatistics> UserActivityStatistics => Set<UserActivityStatistics>();
+    public DbSet<UserGeographicActivity> UserGeographicActivity => Set<UserGeographicActivity>();
+    public DbSet<UserPublicProfile> UserPublicProfiles => Set<UserPublicProfile>();
+    public DbSet<UserReviewDetails> UserReviewDetails => Set<UserReviewDetails>();
 
     public DbSet<VerificationProvider> VerificationProviders => Set<VerificationProvider>();
     public DbSet<VerificationOutcome> VerificationOutcomes => Set<VerificationOutcome>();
