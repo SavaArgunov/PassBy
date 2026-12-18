@@ -484,3 +484,8 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+/AGENTS.md
+/PROJECT_CONTEXT.md
+/DATABASE_CONTEXT.md
+/TEST_DATA.md

@@ -471,6 +471,7 @@ public class DelivererOrderService
             .Take(pageSize)
             .Select(x => new DelivererOrderSearchResponse(
                 x.DelivererIntentId,
+                x.AuthorDelivererUserId,
 
                 x.StartingCoordinates.Y,
                 x.StartingCoordinates.X,

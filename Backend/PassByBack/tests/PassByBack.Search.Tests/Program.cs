@@ -144,10 +144,12 @@ using (var result = await Get())
     var item = root.GetProperty("items")[0];
     Check(item.EnumerateObject().Select(x => x.Name).Order().SequenceEqual(new[]
     {
-        "availableMaxDepth", "availableMaxHeight", "availableMaxLength", "availableMaxWeight",
+        "authorDelivererUserId", "availableMaxDepth", "availableMaxHeight", "availableMaxLength", "availableMaxWeight",
         "delivererIntentId", "departureTimeAtUtc", "endLatitude", "endLongitude",
         "maxRewardReceived", "minRewardReceived", "startLatitude", "startLongitude"
     }), "Response item changed");
+    Check(item.GetProperty("authorDelivererUserId").GetInt64() == second.AuthorDelivererUserId,
+        "Search returns the courier profile user ID");
     Check(item.GetProperty("availableMaxWeight").ValueKind == JsonValueKind.Null, "NULL response changed");
     Check(item.GetProperty("departureTimeAtUtc").GetString()!.EndsWith('Z'), "Response UTC");
     Check(item.GetProperty("startLatitude").GetDouble() == 48 &&

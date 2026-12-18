@@ -2,6 +2,7 @@
 
 public record DelivererOrderSearchResponse(
     long DelivererIntentId,
+    long AuthorDelivererUserId,
 
     double StartLatitude,
     double StartLongitude,

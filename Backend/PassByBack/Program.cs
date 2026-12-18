@@ -36,6 +36,7 @@ builder.Services.AddSwaggerGen(options =>
         BearerFormat = "JWT"
     });
     options.OperationFilter<PassByBack.Controllers.StatisticsOperationFilter>();
+    options.OperationFilter<PassByBack.Controllers.PublicProfileOperationFilter>();
 });
 
 
@@ -86,6 +87,7 @@ builder.Services.AddRoleAuthorization();
 
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<UserStatisticsService>();
+builder.Services.AddScoped<UserPublicProfileService>();
 builder.Services.AddScoped<DelivererOrderService>();
 builder.Services.AddScoped<DealService>();
 builder.Services.AddScoped<DealConfirmationService>();
