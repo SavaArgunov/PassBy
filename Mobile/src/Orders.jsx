@@ -1,5 +1,6 @@
 
 import { useState } from 'react'
+import { orderAvailability, orderStatus } from './features/my-activity/activityModel.js'
 import './orders.css'
 
 const emptyParcel = {
@@ -61,6 +62,11 @@ export default function Orders({
   account,
   initialScreen = 'orders',
   initialRole = 'sender',
+  initialParcelId,
+  initialOrderId,
+  store,
+  allowedRoles,
+  onReturnToActivity,
   onBack
 }) {
   const parcelKey = `passby-parcels:${account?.email || 'demo'}`
@@ -69,23 +75,39 @@ export default function Orders({
   const [screen, setScreen] = useState(initialScreen)
   const [role, setRole] = useState(initialRole)
   const [filter, setFilter] = useState('all')
-  const [parcels, setParcels] = useState(() => load(parcelKey))
-  const [orders, setOrders] = useState(() => load(orderKey))
-  const [parcel, setParcel] = useState(emptyParcel)
-  const [order, setOrder] = useState(emptyOrder)
-  const [editingParcel, setEditingParcel] = useState(null)
+  const [parcels, setParcels] = useState(() => store ? store.read('parcels') : load(parcelKey))
+  const [orders, setOrders] = useState(() => store ? store.read('orders') : load(orderKey))
+  const [parcel, setParcel] = useState(() => initialScreen === 'parcel-form'
+    ? parcels.find(item => item.id === initialParcelId) ?? emptyParcel : emptyParcel)
+  const [order, setOrder] = useState(() => ({ ...emptyOrder, parcelId: initialParcelId ?? '' }))
+  const [editingParcel, setEditingParcel] = useState(initialScreen === 'parcel-form' ? initialParcelId ?? null : null)
   const [editingOrder, setEditingOrder] = useState(null)
   const [parcelReturn, setParcelReturn] = useState('parcels')
-  const [selectedOrder, setSelectedOrder] = useState(null)
+  const [selectedOrder, setSelectedOrder] = useState(() =>
+    orders.find(item => item.id === initialOrderId && item.role === initialRole) ?? null)
+  const [saveError, setSaveError] = useState('')
+
+  function returnToOrders() {
+    if (onReturnToActivity) onReturnToActivity()
+    else setScreen('orders')
+  }
+
+  function returnFromParcel() {
+    if (parcelReturn === 'order-form') setScreen(parcelReturn)
+    else if (onReturnToActivity) onReturnToActivity()
+    else setScreen(parcelReturn)
+  }
 
   function updateParcels(next) {
+    if (store) store.write('parcels', next)
+    else localStorage.setItem(parcelKey, JSON.stringify(next))
     setParcels(next)
-    localStorage.setItem(parcelKey, JSON.stringify(next))
   }
 
   function updateOrders(next) {
+    if (store) store.write('orders', next)
+    else localStorage.setItem(orderKey, JSON.stringify(next))
     setOrders(next)
-    localStorage.setItem(orderKey, JSON.stringify(next))
   }
 
   function changeParcel(key, value) {
@@ -105,23 +127,31 @@ export default function Orders({
 
   function saveParcel(e) {
     e.preventDefault()
+    if (allowedRoles && !allowedRoles.includes('sender')) return
 
     const item = {
       ...parcel,
       id: editingParcel || crypto.randomUUID()
     }
 
-    updateParcels(
-      editingParcel
-        ? parcels.map(p => p.id === item.id ? item : p)
-        : [...parcels, item]
-    )
+    try {
+      const current = store ? store.read('parcels') : parcels
+      if (editingParcel && !current.some(value => value.id === item.id)) {
+        setSaveError('Цю посилку більше не знайдено.')
+        return
+      }
+      updateParcels(editingParcel ? current.map(value => value.id === item.id ? item : value) : [...current, item])
+    } catch {
+      setSaveError('Не вдалося зберегти посилку. Спробуйте ще раз.')
+      return
+    }
+    setSaveError('')
 
     if (parcelReturn === 'order-form') {
       changeOrder('parcelId', item.id)
     }
 
-    setScreen(parcelReturn)
+    returnFromParcel()
   }
 
   function createOrder(parcelId = '') {
@@ -131,6 +161,7 @@ export default function Orders({
   }
 
   function saveOrder(status) {
+    if (allowedRoles && !allowedRoles.includes(role)) return
     if (status !== 'draft') {
       if (!order.from.trim() || !order.to.trim()) {
         alert('Вкажіть маршрут.')
@@ -164,14 +195,22 @@ export default function Orders({
       status
     }
 
-    updateOrders(
-      editingOrder
-        ? orders.map(o => o.id === item.id ? item : o)
-        : [...orders, item]
-    )
+    try {
+      const current = store ? store.read('orders') : orders
+      const matches = value => value.id === item.id && value.role === role
+      if (editingOrder && !current.some(matches)) {
+        setSaveError('Це замовлення більше не знайдено.')
+        return
+      }
+      updateOrders(editingOrder ? current.map(value => matches(value) ? item : value) : [...current, item])
+    } catch {
+      setSaveError('Не вдалося зберегти замовлення. Спробуйте ще раз.')
+      return
+    }
+    setSaveError('')
 
     setFilter('all')
-    setScreen('orders')
+    returnToOrders()
   }
 
   const visibleOrders = orders.filter(item =>
@@ -194,6 +233,7 @@ export default function Orders({
 
   return (
     <main className="screen mo-screen">
+      {saveError && ['parcel-form', 'order-form'].includes(screen) && <p className="error" role="alert">{saveError}</p>}
 
       {screen === 'parcels' && <>
         <Header title="Мої посилки" onBack={onBack} />
@@ -253,7 +293,7 @@ export default function Orders({
       {screen === 'parcel-form' && <>
         <Header
           title={editingParcel ? 'Редагування посилки' : 'Створення посилки'}
-          onBack={() => setScreen(parcelReturn)}
+          onBack={returnFromParcel}
         />
 
         <div className="mo-hint">
@@ -320,7 +360,7 @@ export default function Orders({
           <button
             className="mo-secondary"
             type="button"
-            onClick={() => setScreen(parcelReturn)}
+            onClick={returnFromParcel}
           >
             Скасувати
           </button>
@@ -471,12 +511,12 @@ export default function Orders({
       {screen === 'order-form' && <>
         <Header
           title={editingOrder ? 'Редагування замовлення' : 'Створення замовлення'}
-          onBack={() => setScreen('orders')}
+          onBack={returnToOrders}
         />
 
         <div className="mo-tabs">
           <button
-            disabled={!!editingOrder}
+            disabled={!!editingOrder || Boolean(initialParcelId) || (allowedRoles && !allowedRoles.includes('sender'))}
             className={role === 'sender' ? 'active' : ''}
             onClick={() => setRole('sender')}
           >
@@ -484,7 +524,7 @@ export default function Orders({
           </button>
 
           <button
-            disabled={!!editingOrder}
+            disabled={!!editingOrder || Boolean(initialParcelId) || (allowedRoles && !allowedRoles.includes('courier'))}
             className={role === 'courier' ? 'active' : ''}
             onClick={() => setRole('courier')}
           >
@@ -643,17 +683,19 @@ export default function Orders({
 
           <button
             className="mo-danger"
-            onClick={() => setScreen('orders')}
+            onClick={returnToOrders}
           >
             Скасувати
           </button>
         </div>
       </>}
 
+      {screen === 'order-details' && !selectedOrder && <><Header title="Деталі замовлення" onBack={returnToOrders} />
+        <p role="status">Замовлення не знайдено.</p></>}
       {screen === 'order-details' && selectedOrder && <>
         <Header
           title="Деталі замовлення"
-          onBack={() => setScreen('orders')}
+          onBack={returnToOrders}
         />
 
         <section className="mo-card">
@@ -663,7 +705,7 @@ export default function Orders({
 
           {selectedOrder.role === 'sender' && (
             <p>
-              Посилка: {parcels.find(p => p.id === selectedOrder.parcelId)?.name}
+              Посилка: {selectedOrder.shipment?.name ?? parcels.find(p => p.id === selectedOrder.parcelId)?.name}
             </p>
           )}
 
@@ -672,7 +714,7 @@ export default function Orders({
           )}
         </section>
 
-        <button
+        {(!onReturnToActivity || (orderStatus(selectedOrder) !== 'cancelled' && !['in-deal', 'fulfilled'].includes(orderAvailability(selectedOrder)))) && <button
           className="mo-primary"
           onClick={() => {
             setOrder(selectedOrder)
@@ -681,7 +723,7 @@ export default function Orders({
           }}
         >
           Редагувати замовлення
-        </button>
+        </button>}
       </>}
 
       <footer className="mo-footer">

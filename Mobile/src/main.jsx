@@ -4,11 +4,14 @@ import App from './App.jsx'
 import './styles.css'
 import './figma.css'
 
-createRoot(document.getElementById('root')).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
-)
+const root = createRoot(document.getElementById('root'))
+if (import.meta.env.DEV && new URLSearchParams(window.location.search).get('demo') === 'my-activity') {
+  import('./features/my-activity/ActivityDemo.jsx').then(({ default: ActivityDemo }) => {
+    root.render(<React.StrictMode><App ActivityDemo={ActivityDemo} /></React.StrictMode>)
+  })
+} else {
+  root.render(<React.StrictMode><App /></React.StrictMode>)
+}
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
