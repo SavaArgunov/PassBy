@@ -45,7 +45,9 @@ export async function apiRequest(
         : undefined,
     })
   } catch {
-    throw new Error('Немає з’єднання з сервером.')
+    const error = new Error('Немає з’єднання з сервером.')
+    error.status = 0
+    throw error
   }
 
   const data = await response.json().catch(() => null)
@@ -55,9 +57,13 @@ export async function apiRequest(
       setToken(null)
     }
 
-    throw new Error(
-      data?.message || `Помилка сервера: ${response.status}`
+    const error = new Error(
+      response.status >= 500 ? `Помилка сервера: ${response.status}` :
+        data?.message || `Помилка сервера: ${response.status}`
     )
+    error.status = response.status
+    error.code = data?.code
+    throw error
   }
 
   return data
@@ -155,6 +161,18 @@ export const dealsApi = {
 
   history: id =>
     apiRequest(`${dealsPath}/${id}/stage/history`),
+
+  confirmHandover: (id, pickupCode) =>
+    apiRequest(`${dealsPath}/${id}/stage`, {
+      method: 'POST',
+      body: { stage: 'Handover', pickupCode },
+    }),
+
+  confirmDelivery: (id, deliveryCode) =>
+    apiRequest(`${dealsPath}/${id}/completion`, {
+      method: 'POST',
+      body: { deliveryCode },
+    }),
 
   changeStage: (id, data) =>
     apiRequest(`${dealsPath}/${id}/stage`, {

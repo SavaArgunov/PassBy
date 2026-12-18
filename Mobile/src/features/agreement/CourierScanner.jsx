@@ -10,6 +10,8 @@ export default function CourierScanner({
   onBack,
   ui,
   busy = false,
+  completionNote,
+  manualRetry = false,
 }) {
   const { PageHeader, Button } = ui
 
@@ -23,6 +25,7 @@ export default function CourierScanner({
   const [scanError, setScanError] = useState('')
   const [scanning, setScanning] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const [needsRetry, setNeedsRetry] = useState(false)
 
   const isPickup = mode === 'pickup'
 
@@ -45,15 +48,21 @@ export default function CourierScanner({
 
       if (success === false) {
         setScanError('Код не підтверджено. Спробуйте ще раз.')
-        scannedRef.current = false
-        setAttempt(value => value + 1)
+        if (manualRetry) setNeedsRetry(true)
+        else {
+          scannedRef.current = false
+          setAttempt(value => value + 1)
+        }
       }
     } catch (error) {
       setScanError(
         error.message || 'Не вдалося перевірити код.'
       )
-      scannedRef.current = false
-      setAttempt(value => value + 1)
+      if (manualRetry) setNeedsRetry(true)
+      else {
+        scannedRef.current = false
+        setAttempt(value => value + 1)
+      }
     }
   }
 
@@ -201,18 +210,26 @@ export default function CourierScanner({
           />
 
           <Button
-            disabled={busy || !manualCode.trim()}
+            disabled={busy || needsRetry || !manualCode.trim()}
             onClick={() => submitCode(manualCode)}
           >
             Підтвердити код
           </Button>
+
+          {needsRetry && <Button kind="secondary" disabled={busy} onClick={() => {
+            scannedRef.current = false
+            setNeedsRetry(false)
+            setScanError('')
+            setManualCode('')
+            setAttempt(value => value + 1)
+          }}>Спробувати інший код</Button>}
 
         </section>
 
         <p className="qr-scanner-note">
           {isPickup
             ? 'Після підтвердження передачі посилка перейде до етапу доставки.'
-            : 'Для завершення доставки необхідне підтвердження обох сторін.'}
+            : (completionNote || 'Для завершення доставки необхідне підтвердження обох сторін.')}
         </p>
 
       </div>
