@@ -26,11 +26,21 @@ public sealed class CollaborativeDealDetailsConfiguration
         entity.Property(x => x.ReceivingCoordinates).HasColumnType("geography");
         entity.Property(x => x.DestinationCoordinates).HasColumnType("geography");
         entity.Property(x => x.FinalPriceWithoutCommission).HasPrecision(18, 2);
+        entity.Property(x => x.RelevantCommissionRate).HasPrecision(9, 6);
+        entity.Property(x => x.CommissionAmount).HasPrecision(18, 2);
+        entity.Property(x => x.FinalPriceWithCommission).HasPrecision(18, 2);
+        entity.Property(x => x.Currency).HasColumnType("char(3)");
         entity.Property(x => x.DealExecutionStatusCode).HasColumnType("varchar(64)");
+        entity.Property(x => x.SenderParticipantStatusCode).HasColumnType("varchar(64)");
+        entity.Property(x => x.ReceiverParticipantStatusCode).HasColumnType("varchar(64)");
+        entity.Property(x => x.NextPaymentOperationCode).HasColumnType("varchar(64)");
 
         entity.Property(x => x.CreatedAtUtc).HasConversion(utc);
-        entity.Property(x => x.ValidFrom).HasConversion(utc);
+        entity.Property(x => x.LastProposedAtUtc).HasConversion(nullableUtc);
         entity.Property(x => x.AgreedAtUtc).HasConversion(nullableUtc);
+        entity.Property(x => x.HandoverConfirmedAtUtc).HasConversion(nullableUtc);
+        entity.Property(x => x.DeliveryConfirmedAtUtc).HasConversion(nullableUtc);
+        entity.Property(x => x.CancelledAtUtc).HasConversion(nullableUtc);
 
         foreach (var property in entity.Metadata.GetProperties())
         {
