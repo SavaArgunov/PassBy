@@ -130,6 +130,9 @@ public static class DealConfirmationStatuses
 
 public sealed record PartyConfirmation(long UserId, bool Confirmed, DateTime? ConfirmedAtUtc);
 
+/// <summary>Код, який учасник показує (QR) на етапі: Handover для відправника, Delivery для отримувача.</summary>
+public sealed record DealCodeResponse(long DealId, string Stage, string Code);
+
 public sealed record DealConfirmationResponse(
     long DealId,
     string? ConfirmationStatus,

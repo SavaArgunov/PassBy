@@ -119,8 +119,8 @@ await db.SaveChangesAsync();
 await ExpectError(() => confirmations.ConfirmAsync(deliverer, dealId, new(revision - 1), ct), DealErrors.TermsRevisionOutdated);
 Check((await confirmations.ConfirmAsync(deliverer, dealId, new(revision), ct)).AlreadyConfirmed == true,
     "Agreed revision is idempotent");
-await ExpectError(() => confirmations.EnsureCodesAvailableAsync(recipient, dealId, ct), DealErrors.CodeIssuanceUnavailable);
-await ExpectError(() => confirmations.EnsureCodesAvailableAsync(deliverer, dealId, ct), DealErrors.CodesNotAvailableToUser);
+await ExpectError(() => confirmations.GetCodeAsync(recipient, dealId, ct), DealErrors.CodesNotAvailable);
+await ExpectError(() => confirmations.GetCodeAsync(deliverer, dealId, ct), DealErrors.CodesNotAvailableToUser);
 await ExpectError(() => stages.ChangeAsync(requester, dealId, "Handover", null, ct), DealErrors.DelivererOnly);
 await ExpectError(() => stages.ChangeAsync(deliverer, dealId, "Problem", null, ct), DealErrors.InvalidStage);
 await ExpectError(() => completions.ConfirmAsync(recipient, dealId, null, ct), DealErrors.DelivererOnly);
@@ -142,7 +142,8 @@ Check(DealErrors.FromSqlNumber(52123) == DealErrors.TermsUnchanged, "SQL unchang
 Check(DealErrors.FromSqlNumber(52112) == DealErrors.FieldNotEditable, "SQL field authorization");
 Check(DealErrors.FromSqlNumber(52205) == DealErrors.IncompleteTerms, "SQL incomplete terms");
 Check(DealErrors.FromSqlNumber(52919) == DealErrors.RequesterNotParty, "SQL participant invariant");
-Check(DealErrors.FromSqlNumber(52304) == DealErrors.CodesNotAvailable && DealErrors.FromSqlNumber(52312) == DealErrors.CodesNotAvailable,
+Check(DealErrors.FromSqlNumber(52304) == DealErrors.CodesNotAvailable && DealErrors.FromSqlNumber(52312) == DealErrors.CodesNotAvailable
+    && DealErrors.FromSqlNumber(59966) == DealErrors.CodesNotAvailable,
     "SQL missing/changed secret");
 Check(DealErrors.FromSqlNumber(52511) == DealErrors.AuthorizationCancellationRequired, "SQL cancellation payment state");
 Check(DealErrors.FromSqlNumber(99999) is null, "Unrecognized SQL error is not disguised");
@@ -267,7 +268,7 @@ using (var result = await client.GetAsync($"/api/deals/{incomplete.NegotiationId
         json.RootElement.GetProperty("latestRevisionId").GetInt64() == revision + 1, "HTTP preserves null and revision ID");
 }
 Authenticate(recipient);
-await CheckHttp(await client.GetAsync($"/api/deals/{dealId}/confirmation-codes"), HttpStatusCode.Conflict, "code_issuance_unavailable");
+await CheckHttp(await client.GetAsync($"/api/deals/{dealId}/confirmation-codes"), HttpStatusCode.Conflict, "codes_not_available");
 await CheckHttp(await client.PostAsJsonAsync($"/api/deals/{dealId}/completion", new { }), HttpStatusCode.Forbidden, "deliverer_only");
 Authenticate(100);
 await CheckHttp(await client.GetAsync($"/api/deals/{dealId}"), HttpStatusCode.NotFound, "deal_not_found");
