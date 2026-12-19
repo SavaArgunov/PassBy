@@ -37,7 +37,6 @@ public static class DealErrors
     public static readonly DealError InvalidTransition = new(409, "invalid_deal_transition", "Поточний стан угоди не дозволяє виконати цю дію.");
     public static readonly DealError AlreadyConfirmed = new(409, "already_confirmed", "Ви вже підтвердили цю редакцію умов.");
     public static readonly DealError CodesNotAvailable = new(409, "codes_not_available", "Секрет підтвердження недоступний на поточному етапі.");
-    public static readonly DealError CodeIssuanceUnavailable = new(409, "code_issuance_unavailable", "Видача кодів учасникам доставки поки недоступна.");
     public static readonly DealError IncompleteTerms = new(409, "incomplete_terms", "Не всі умови угоди погоджено або заповнено.");
     public static readonly DealError AuthorizationCancellationRequired = new(409, "authorization_cancellation_required", "Спочатку потрібно скасувати резервування коштів.");
     public static readonly DealError DealInconsistent = new(409, "deal_inconsistent", "Стан угоди або платежу не дозволяє продовжити виконання.");
@@ -71,6 +70,7 @@ public static class DealErrors
         52308 => DelivererOnly,
         52310 or 52311 or 52406 or 52509 or 52510 or 52516 or 52908 => InvalidTransition,
         52312 => CodesNotAvailable,
+        59966 => CodesNotAvailable, // GetDealDeliverySecretForParticipant: секрет недоступний або вже використаний
         52408 => InvalidPaymentMethod,
         52511 => AuthorizationCancellationRequired,
         52906 => RequesterOnly,

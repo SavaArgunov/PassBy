@@ -76,13 +76,14 @@ public sealed class DealsController(DealService deals, DealConfirmationService c
     public Task<DealConfirmationResponse> Confirm(long dealId, ConfirmDealRequest request, CancellationToken cancellationToken) =>
         confirmations.ConfirmAsync(UserId, dealId, request, cancellationToken);
 
-    /// <summary>Видача кодів потребує окремого узгодженого механізму авторизації та доступу в БД.</summary>
+    /// <summary>Код для QR учасника: відправник отримує код передачі, отримувач — код вручення.</summary>
     [HttpGet("{dealId:long:min(1)}/confirmation-codes")]
+    [ProducesResponseType(typeof(DealCodeResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public Task GetConfirmationCodes(long dealId, CancellationToken cancellationToken) =>
-        confirmations.EnsureCodesAvailableAsync(UserId, dealId, cancellationToken);
+    public Task<DealCodeResponse> GetConfirmationCodes(long dealId, CancellationToken cancellationToken) =>
+        confirmations.GetCodeAsync(UserId, dealId, cancellationToken);
 
     [HttpGet("{dealId:long:min(1)}/stage")]
     public async Task<DeliveryStageResponse> GetStage(long dealId, CancellationToken cancellationToken)
