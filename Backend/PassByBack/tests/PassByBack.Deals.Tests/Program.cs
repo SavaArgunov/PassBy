@@ -192,6 +192,26 @@ try { await new DealService(sqlDb).CreateAsync(requester,
 catch (CapturedDealSqlException) { }
 Check(capture.Sql!.Contains("dbo.vInteractionParticipant") && capture.Sql.Contains("participantStatusCode") &&
       capture.Parameters.Contains(requester) && capture.Parameters.Contains(12L), "Creation authorization before procedure");
+try { await PaymentMethodsController.Query(sqlDb, requester).ToListAsync(ct); }
+catch (CapturedDealSqlException) { }
+Check(capture.Sql!.Contains("dbo.vUserPaymentMethodDetails") && capture.Sql.Contains("isActive = 1") &&
+      capture.Sql.Contains("userId = @") && capture.Parameters.Contains(requester), "Payment methods filtered by JWT user and active state in SQL");
+Check(!capture.Sql.Contains("recToken") && !capture.Sql.Contains("rec2Token"), "Payment method query excludes provider tokens");
+Check(PaymentMethodsController.Mask("1234567890123456") == "**** 3456" &&
+      PaymentMethodsController.Mask("invalid") == "****", "Card number output is safely masked");
+await ExpectError(() => deals.SelectPaymentMethodAsync(recipient, dealId, 42, ct), DealErrors.NotContractingParty);
+await ExpectError(() => deals.SelectPaymentMethodAsync(100, dealId, 42, ct), DealErrors.DealNotFound);
+Check(DealErrors.FromSqlNumber(52408) == DealErrors.InvalidPaymentMethod &&
+      DealErrors.FromSqlNumber(52310) == DealErrors.InvalidTransition, "Procedure errors map to safe payment and handover errors");
+try { await DealPaymentStatusController.Query(sqlDb, dealId).ToListAsync(ct); }
+catch (CapturedDealSqlException) { }
+Check(capture.Sql!.Contains("dbo.vDealPaymentState") && capture.Sql.Contains("negotiationId = @") &&
+      capture.Parameters.Contains(dealId), "Payment status is parameterized and scoped to the deal");
+Check(capture.Sql.Contains("lastAttemptStatusCode") && capture.Sql.Contains("isPaymentOutcomeUncertain") &&
+      capture.Sql.Contains("isSettlementSucceeded") && capture.Sql.Contains("isCourierPayoutSucceeded"),
+      "Payment status includes failed or uncertain outcomes and both required operations");
+Check(!capture.Sql.Contains("recToken") && !capture.Sql.Contains("wfpAuthCode") &&
+      !capture.Sql.Contains("maskedCardNumber"), "Payment status excludes payment credentials");
 
 // HTTP regression against the same seeded views, with the production account JWT events.
 var key = new SymmetricSecurityKey(RandomNumberGenerator.GetBytes(32));
@@ -206,6 +226,7 @@ builder.Services.AddControllers().AddApplicationPart(typeof(DealsController).Ass
 builder.Services.AddScoped<AppDbContext>(_ => new DealTestDbContext(options));
 builder.Services.AddSingleton(codes);
 builder.Services.AddScoped<DealService>();
+builder.Services.AddScoped<SimPaymentService>();
 builder.Services.AddScoped<DealConfirmationService>();
 builder.Services.AddScoped<DeliveryStageService>();
 builder.Services.AddScoped<DeliveryCompletionService>();
@@ -250,7 +271,11 @@ async Task CheckHttp(HttpResponseMessage result, HttpStatusCode status, string? 
     }
 }
 await CheckHttp(await client.GetAsync($"/api/deals/{dealId}"), HttpStatusCode.Unauthorized);
+await CheckHttp(await client.GetAsync("/api/users/me/payment-methods"), HttpStatusCode.Unauthorized);
+await CheckHttp(await client.GetAsync($"/api/deals/{dealId}/payment"), HttpStatusCode.Unauthorized);
+await CheckHttp(await client.PostAsync($"/api/deals/{dealId}/sim-payment/Authorization", null), HttpStatusCode.Unauthorized);
 Authenticate(deliverer);
+await CheckHttp(await client.PostAsync($"/api/deals/{dealId}/sim-payment/Authorization", null), HttpStatusCode.ServiceUnavailable, "sim_payment_disabled");
 await CheckHttp(await client.PostAsJsonAsync($"/api/deals/{dealId}/confirmation", new { expectedRevisionId = revision - 1 }),
     HttpStatusCode.Conflict, "terms_revision_outdated");
 await CheckHttp(await client.PutAsJsonAsync($"/api/deals/{dealId}/terms", new { expectedTermsRevision = 2, finalPriceWithoutCommission = 100 }),
@@ -267,9 +292,11 @@ using (var result = await client.GetAsync($"/api/deals/{incomplete.NegotiationId
         json.RootElement.GetProperty("latestRevisionId").GetInt64() == revision + 1, "HTTP preserves null and revision ID");
 }
 Authenticate(recipient);
+await CheckHttp(await client.GetAsync($"/api/deals/{dealId}/payment"), HttpStatusCode.Forbidden, "not_contracting_party");
 await CheckHttp(await client.GetAsync($"/api/deals/{dealId}/confirmation-codes"), HttpStatusCode.Conflict, "code_issuance_unavailable");
 await CheckHttp(await client.PostAsJsonAsync($"/api/deals/{dealId}/completion", new { }), HttpStatusCode.Forbidden, "deliverer_only");
 Authenticate(100);
+await CheckHttp(await client.GetAsync($"/api/deals/{dealId}/payment"), HttpStatusCode.NotFound, "deal_not_found");
 await CheckHttp(await client.GetAsync($"/api/deals/{dealId}"), HttpStatusCode.NotFound, "deal_not_found");
 await app.StopAsync();
 Console.WriteLine($"PASS: {checks} deal assertions");
