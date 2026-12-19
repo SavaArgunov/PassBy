@@ -1,34 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { availableRoles, activeChats, dateText, dimensionsText, filterOrders, orderAvailability, relatedScreen, rewardText } from './activityModel.js'
-import { createLocalActivitySource } from './activitySource.js'
 import { createDemoActivitySource } from './demoActivitySource.js'
 
 const fixtureSource = scenario => createDemoActivitySource(scenario, async () => {})
 const senderAndCourier = ['sender', 'courier']
-
-test('local reads and form writes stay in the signed-in account scope', async () => {
-  const keys = new Map([
-    ['passby-parcels:one@example.test', '[{"id":"p1"}]'],
-    ['passby-orders:one@example.test', '[{"id":"o1","role":"courier"}]'],
-    ['passby-parcels:other@example.test', '[{"id":"private"}]'],
-    ['passby-parcels:demo', '[{"id":"demo"}]'],
-  ])
-  const storage = { getItem: key => keys.get(key) ?? null, setItem: (key, value) => keys.set(key, value) }
-  assert.throws(() => createLocalActivitySource(null, storage))
-  const source = createLocalActivitySource('one@example.test', storage)
-  assert.deepEqual(await source.listParcels(), [{ id: 'p1' }])
-  assert.deepEqual(await source.listOrders(), [{ id: 'o1', role: 'courier' }])
-  assert.deepEqual(await source.listChats(), [])
-  assert.equal(source.chatsConnected, false)
-  source.ordersStore.write('parcels', [{ id: 'p2' }])
-  assert.deepEqual(await source.listParcels(), [{ id: 'p2' }])
-  assert.equal(keys.get('passby-parcels:other@example.test'), '[{"id":"private"}]')
-  keys.set('passby-orders:one@example.test', '{bad')
-  await assert.rejects(source.listOrders(), SyntaxError)
-  keys.set('passby-orders:one@example.test', '[null]')
-  await assert.rejects(source.listOrders(), /Invalid activity data/)
-})
 
 test('filtering follows role entitlement and physical publication status', async () => {
   const items = [...await fixtureSource('filled').listOrders(),

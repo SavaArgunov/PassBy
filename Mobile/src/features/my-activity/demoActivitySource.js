@@ -43,6 +43,5 @@ export function createDemoActivitySource(scenario, wait = () => new Promise(reso
       read: collection => structuredClone(data[collection]),
       write: (collection, value) => { data[collection] = structuredClone(value) },
     },
-    chatsConnected: true,
   }
 }

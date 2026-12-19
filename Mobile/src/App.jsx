@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Orders from './Orders.jsx'
 import ActivityFlow from './features/my-activity/ActivityFlow.jsx'
-import { availableRoles } from './features/my-activity/activityModel.js'
-import { createLocalActivitySource } from './features/my-activity/activitySource.js'
+import { createApiActivitySource, getActivityIdentity } from './features/my-activity/apiActivitySource.js'
+import ActivitySignIn from './features/my-activity/ActivitySignIn.jsx'
+import { apiClient, authSession } from './api/runtime.js'
 
 const sampleOrders = [
   { id: 'PB-1048', from: 'Київ', to: 'Львів', route: 'Київ → Львів', item: 'Документи', size: '0,5 кг', price: 250, courier: 'Марко', time: 'Сьогодні, 14:30', ownerType: 'sender' },
@@ -86,7 +87,7 @@ function Field({ label, ...props }) {
   return <label className="field"><span>{label}</span><input required {...props} /></label>
 }
 
-function Intro({ onRegister, onLogin }) {
+function Intro({ onRegister, onLogin, onActivity }) {
   return <main className="screen intro-screen">
     <PageHeader right={<Button kind="outline compact" onClick={onLogin}>Увійти</Button>} />
     <section className="intro-hero">
@@ -96,6 +97,7 @@ function Intro({ onRegister, onLogin }) {
     </section>
     <Button className="wide" onClick={onRegister}>Створити акаунт <span>→</span></Button>
     <Button kind="secondary wide" onClick={onLogin}>У мене вже є акаунт</Button>
+    <Button kind="secondary wide" onClick={onActivity}>Моя активність</Button>
     <div className="benefits"><span>✓ Зручно для відправника</span><span>✓ Винагорода для кур’єра</span></div>
     <RouteArt />
     <section className="how-section"><span className="eyebrow">ЯК ЦЕ ПРАЦЮЄ</span><h2>З’єднуємо тих, кому по дорозі</h2>
@@ -299,10 +301,13 @@ function PassByApp() {
   const [toastText, setToastText] = useState('')
   const [searchResults, setSearchResults] = useState(null)
   const [activity, setActivity] = useState(null)
-  const activitySource = useMemo(() => account?.email ? createLocalActivitySource(account.email) : null, [account?.email])
+  const [serverIdentity, setServerIdentity] = useState(null)
+  const activitySource = useMemo(() => createApiActivitySource(apiClient), [])
   useEffect(() => { if (!toastText) return; const id = setTimeout(() => setToastText(''), 2800); return () => clearTimeout(id) }, [toastText])
   const toast = value => setToastText(value)
   function enter(info) {
+    authSession.clear()
+    setServerIdentity(null)
     setAccount(info)
     const nextProgress = normalizeProgress(saved(`passby-progress:${info.email}`, progressEmpty))
     setProgress(nextProgress)
@@ -310,12 +315,33 @@ function PassByApp() {
   }
   function goHome() { setScreen(isSetupComplete(progress) ? 'registered-home' : 'home') }
   function openActivity(tab = 'parcels') {
-    if (!account) return
     setActivity({ tab, from: screen })
-    setScreen('my-activity')
+    setScreen(serverIdentity && authSession.getToken() ? 'my-activity' : 'activity-sign-in')
+  }
+  async function signInToActivity(email, password, signal) {
+    let token
+    try {
+      await authSession.login(apiClient, email, password, { signal })
+      token = authSession.getToken()
+      const identity = await getActivityIdentity(apiClient, signal)
+      signal.throwIfAborted()
+      setServerIdentity(identity)
+      setScreen('my-activity')
+    } catch (error) {
+      if (token) authSession.clear(token)
+      throw error
+    }
+  }
+  function signOutOfActivity() {
+    authSession.clear()
+    setServerIdentity(null)
+  }
+  function reenterActivity(tab) {
+    signOutOfActivity()
+    setActivity(previous => ({ ...previous, tab }))
+    setScreen('activity-sign-in')
   }
   function open(action) {
-    if (action === 'my-parcels' || action === 'my-orders') return openActivity(action === 'my-orders' ? 'orders' : 'parcels')
     const requiredAction = nextSetupAction(progress)
     if (requiredAction && ['verification', 'setup-payment', 'role'].includes(action) && action !== requiredAction) {
       const requiredLabel = requiredAction === 'verification' ? 'верифікацію' : requiredAction === 'setup-payment' ? 'додавання способу оплати' : 'вибір ролі'
@@ -366,17 +392,21 @@ function PassByApp() {
     </div>
   )
 }
-  if (screen === 'my-activity' && activity && activitySource) view = <ActivityFlow source={activitySource}
-    initialTab={activity.tab} initialRole={progress.role} granted={availableRoles(progress)} account={account}
-    onBack={() => setScreen(activity.from)} PageHeader={PageHeader} Button={Button} Footer={Footer} />
-  else if (screen === 'intro') view = <Intro onRegister={() => { setAuthMode('register'); setScreen('auth') }} onLogin={() => { setAuthMode('login'); setScreen('auth') }} />
+  if (screen === 'activity-sign-in' && activity) view = <ActivitySignIn initialEmail={account?.email}
+    onLogin={signInToActivity} onBack={() => setScreen(activity.from)}
+    PageHeader={PageHeader} Field={Field} Button={Button} Footer={Footer} />
+  else if (screen === 'my-activity' && activity && serverIdentity) view = <ActivityFlow source={activitySource}
+    initialTab={activity.tab} initialRole={progress.role} granted={serverIdentity.granted} userId={serverIdentity.userId}
+    onBack={() => setScreen(activity.from)} onSignIn={reenterActivity}
+    onSignOut={() => { signOutOfActivity(); setScreen(activity.from) }} PageHeader={PageHeader} Button={Button} Footer={Footer} />
+  else if (screen === 'intro') view = <Intro onActivity={() => openActivity()} onRegister={() => { setAuthMode('register'); setScreen('auth') }} onLogin={() => { setAuthMode('login'); setScreen('auth') }} />
   else if (screen === 'auth') view = <Auth mode={authMode} setMode={setAuthMode} onBack={() => setScreen('intro')} onRegister={info => { setPending(info); setScreen('confirmation') }} onLogin={login} initialEmail={loginEmail} registrationNotice={registrationNotice} />
   else if (screen === 'confirmation') view = <Confirmation phone={pending?.phone} onBack={() => setScreen('auth')} onConfirm={() => { const verified = { ...pending, phoneVerified: true }; localStorage.setItem(`passby-account:${verified.email}`, JSON.stringify(verified)); localStorage.setItem(`passby-progress:${verified.email}`, JSON.stringify(progressEmpty)); setLoginEmail(verified.email); setRegistrationNotice(true); setPending(null); setAccount(null); setProgress({ ...progressEmpty }); setAuthMode('login'); setScreen('auth') }} />
   else if (screen === 'home' || screen === 'registered-home') view = <Home account={account || { fullName: 'Ярослав Коваленко' }} progress={progress} open={open} onProfile={() => setScreen('profile')} onOrder={() => toast('Деталі замовлення поки недоступні.')} toast={toast} searchResults={searchResults} onSearch={() => setScreen('search')} onClearSearch={() => setSearchResults(null)} isRegistered={screen === 'registered-home'} onActivity={() => openActivity()} />
   else if (screen === 'verification') view = <Verification account={account || { fullName: 'Користувач' }} progress={progress} onBack={goHome} onUpdate={saveProgress} />
   else if (screen === 'setup-payment') view = <SetupPayment onBack={goHome} onSave={() => saveProgress({ paymentAdded: true })} />
   else if (screen === 'role') view = <Role current={progress.role} onBack={goHome} onSave={role => saveProgress({ role })} />
-  else if (screen === 'profile') view = <Profile account={account || { fullName: 'Ярослав Коваленко', email: 'yaroslav.k@gmail.com', phone: '+380 (67) 123-45-67' }} progress={progress} onBack={goHome} open={open} onLogout={() => { setAccount(null); setProgress(progressEmpty); setScreen('intro') }} onToast={toast} onRoleChange={updateProfileRole} onActivity={openActivity} />
+  else if (screen === 'profile') view = <Profile account={account || { fullName: 'Ярослав Коваленко', email: 'yaroslav.k@gmail.com', phone: '+380 (67) 123-45-67' }} progress={progress} onBack={goHome} open={open} onLogout={() => { signOutOfActivity(); setAccount(null); setProgress(progressEmpty); setScreen('intro') }} onToast={toast} onRoleChange={updateProfileRole} onActivity={openActivity} />
   else if (screen === 'search') view = <Search onBack={goHome} toast={toast} onSearchResults={(items, route) => setSearchResults({ items, route, key: `search-${Date.now()}` })} />
   return <div className="app-shell">{view}{toastText && <div className="toast" role="status">{toastText}</div>}</div>
 }
