@@ -1,3 +1,5 @@
+> **Архівний контракт (листопад 2026).** Для актуальної реалізації Sprint 3–4 див. [Deals API](../Backend/PassByBack/docs/Deals_API.md).
+
 # Угоди та доставка (CollaborativeDeal)
 
 Угода між **кур'єром** (автор `DelivererIntent`) і **замовником**
