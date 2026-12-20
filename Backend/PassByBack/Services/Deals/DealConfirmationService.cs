@@ -25,6 +25,7 @@ public sealed class DealConfirmationService(AppDbContext db, DealService deals, 
         if (HasConfirmed(deal, userId))
             return ToResponse(deal, true);
 
+        RequireActiveParticipants(deal);
         var pickupCode = codes.Generate();
         string deliveryCode;
         do { deliveryCode = codes.Generate(); } while (deliveryCode == pickupCode);
@@ -54,6 +55,14 @@ public sealed class DealConfirmationService(AppDbContext db, DealService deals, 
 
         var updated = await deals.FindContractingAsync(userId, dealId, cancellationToken);
         return ToResponse(updated, false);
+    }
+
+    internal static void RequireActiveParticipants(CollaborativeDealDetails deal)
+    {
+        if (deal.DealExecutionStatusCode == "Draft" &&
+            ((deal.SenderParticipantId.HasValue && deal.SenderParticipantStatusCode != "Active") ||
+             (deal.ReceiverParticipantId.HasValue && deal.ReceiverParticipantStatusCode != "Active")))
+            throw new DealException(DealErrors.ParticipantUnavailable);
     }
 
     internal static bool HasConfirmed(CollaborativeDealDetails deal, long userId) =>

@@ -12,6 +12,7 @@
       <Compile Remove="tests/**/*.cs" />
       <Content Remove="tests/**" />
       <InternalsVisibleTo Include="PassByBack.Deals.Tests" />
+      <Compile Remove="Services/Deals/PhoneInvitationFlow.cs;Services/Deals/PhoneInvitationService.cs;Services/Deals/TelegramWebhook.cs" />
     </ItemGroup>
 
     <ItemGroup>

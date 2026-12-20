@@ -60,6 +60,8 @@ public sealed class DealsController(DealService deals, DealConfirmationService c
 
     /// <summary>Створення учасника доставки замовником для використання в редакції умов.</summary>
     [HttpPost("interactions/{interactionContextId:long:min(1)}/participants")]
+    [ProducesResponseType(typeof(CreateDealParticipantResponse), 201)]
+    [ProducesResponseType(400), ProducesResponseType(403), ProducesResponseType(404), ProducesResponseType(409), ProducesResponseType(503)]
     public async Task<ActionResult<CreateDealParticipantResponse>> CreateParticipant(long interactionContextId,
         CreateDealParticipantRequest request, CancellationToken cancellationToken) =>
         StatusCode(201, await deals.CreateParticipantAsync(UserId, interactionContextId, request, cancellationToken));
@@ -73,6 +75,8 @@ public sealed class DealsController(DealService deals, DealConfirmationService c
         confirmations.GetAsync(UserId, dealId, cancellationToken);
 
     [HttpPost("{dealId:long:min(1)}/confirmation")]
+    [ProducesResponseType(typeof(DealConfirmationResponse), 200)]
+    [ProducesResponseType(400), ProducesResponseType(403), ProducesResponseType(404), ProducesResponseType(409)]
     public Task<DealConfirmationResponse> Confirm(long dealId, ConfirmDealRequest request, CancellationToken cancellationToken) =>
         confirmations.ConfirmAsync(UserId, dealId, request, cancellationToken);
 
