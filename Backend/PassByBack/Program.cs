@@ -85,6 +85,7 @@ builder.Services
 
 builder.Services.AddAuthorization();
 builder.Services.AddRoleAuthorization();
+builder.Services.AddRateLimiter(PhoneSearchRateLimit.Configure);
 
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<AccountCredentialsService>();
@@ -194,6 +195,7 @@ app.UseHttpsRedirection();
 app.UseCors("AllowAll");
 
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapControllers();

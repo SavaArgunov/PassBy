@@ -21,6 +21,35 @@ public sealed class TrustedConnectionsService(AppDbContext db)
     public Task<TrustedRequest> CreateAsync(long actor, long receiver, CancellationToken ct) => db.ExecuteProcedureAsync(
         "dbo.CreateTrustedConnectionRequest", [BigIntParameter("@SenderUserId", actor), BigIntParameter("@ReceiverUserId", receiver)], MapRequest, ct);
 
+    public Task<TrustedRequest> TerminateAsync(long actor, long connectionId, CancellationToken ct) => db.ExecuteProcedureAsync(
+        "dbo.TerminateTrustedConnection", [BigIntParameter("@ConnectionId", connectionId), BigIntParameter("@ActorUserId", actor)], MapRequest, ct);
+
+    public async Task<TrustedUserSearchResult?> SearchByPhoneAsync(long actor, string phoneNumber, CancellationToken ct)
+    {
+        var connection = db.Database.GetDbConnection();
+        var close = connection.State != ConnectionState.Open;
+        if (close) await db.Database.OpenConnectionAsync(ct);
+        long? userId = null;
+        try
+        {
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandType = CommandType.StoredProcedure;
+            cmd.CommandText = "dbo.FindUserByConfirmedPhoneNumber";
+            cmd.Parameters.Add(BigIntParameter("@ActorUserId", actor));
+            cmd.Parameters.Add(NVarCharParameter("@PhoneNumber", phoneNumber, 4000));
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            if (await reader.ReadAsync(ct)) userId = reader.GetInt64(reader.GetOrdinal("userId"));
+            if (await reader.ReadAsync(ct)) throw new InvalidOperationException("Phone search returned more than one user.");
+        }
+        finally { if (close) await db.Database.CloseConnectionAsync(); }
+        if (userId is null || userId == actor) return null;
+
+        var roles = await db.UserPublicProfiles.AsNoTracking()
+            .Where(p => p.UserId == userId && p.IsAvailable == true && p.RoleCode != null)
+            .Select(p => new TrustedPublicRole(p.RoleCode!, p.GivenName, p.FamilyName)).ToListAsync(ct);
+        return new TrustedUserSearchResult(userId.Value, roles);
+    }
+
     public async Task<TrustedRequest?> RespondAsync(long actor, long requestId, bool accept, CancellationToken ct)
     {
         // Receiver identity is immutable; the procedure serializes and checks the state transition.

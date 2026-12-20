@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Data.SqlClient;
+using Microsoft.AspNetCore.RateLimiting;
+using PassByBack.Authorization;
 using PassByBack.DTO.Users;
 using PassByBack.Services;
 
@@ -21,12 +23,18 @@ public sealed class TrustedConnectionExceptionFilter : IExceptionFilter
             return;
         }
         if (context.Exception is not SqlException ex) return;
+        if (ex.Number == 52821)
+        {
+            context.Result = new ObjectResult(new { message = "The connection is used by an active agreed deal." }) { StatusCode = 409 };
+            context.ExceptionHandled = true;
+            return;
+        }
         var status = ex.Number switch
         {
-            52804 or 52808 => 400,
-            52806 or 52812 or 52826 => 403,
-            52809 or 52810 or 52811 => 404,
-            52807 or 52813 or 52814 or 52815 => 409,
+            52706 or 52804 or 52808 or 52816 => 400,
+            52707 or 52806 or 52812 or 52819 or 52826 => 403,
+            52809 or 52810 or 52811 or 52817 or 52818 => 404,
+            52807 or 52813 or 52814 or 52815 or 52820 or 52822 => 409,
             _ => 500
         };
         context.Result = new ObjectResult(new { message = status switch { 400 => "Invalid request.", 403 => "Account is unavailable or not eligible.", 404 => "Request not found.", 409 => "Request conflicts with its current state.", _ => "The request could not be completed." } }) { StatusCode = status };
@@ -84,4 +92,20 @@ public sealed class TrustedConnectionsController(TrustedConnectionsService servi
     [EndpointSummary("List active trusted persons and available public profile roles")]
     [ProducesResponseType(typeof(IReadOnlyList<TrustedPerson>), 200)]
     public Task<IReadOnlyList<TrustedPerson>> People(CancellationToken ct) => service.PeopleAsync(Actor, ct);
+
+    [HttpPost("{connectionId:long:min(1)}/terminate")]
+    [EndpointSummary("Terminate an active trusted connection")]
+    [ProducesResponseType(typeof(TrustedRequest), 200)] [ProducesResponseType(404)] [ProducesResponseType(409)]
+    public Task<TrustedRequest> Terminate(long connectionId, CancellationToken ct) => service.TerminateAsync(Actor, connectionId, ct);
+
+    [HttpPost("search")]
+    [Authorize(Roles = AppRoles.Deliverer + "," + AppRoles.DeliveryRequester)]
+    [EnableRateLimiting(PhoneSearchRateLimit.Policy)]
+    [EndpointSummary("Find a user by an exact confirmed phone number")]
+    [ProducesResponseType(typeof(TrustedUserSearchResult), 200)] [ProducesResponseType(400)] [ProducesResponseType(404)] [ProducesResponseType(429)]
+    public async Task<IActionResult> Search(SearchTrustedUserRequest request, CancellationToken ct)
+    {
+        var result = await service.SearchByPhoneAsync(Actor, request.PhoneNumber, ct);
+        return result is null ? NotFound() : Ok(result);
+    }
 }
