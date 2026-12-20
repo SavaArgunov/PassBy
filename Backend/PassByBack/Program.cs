@@ -37,6 +37,7 @@ builder.Services.AddSwaggerGen(options =>
     });
     options.OperationFilter<PassByBack.Controllers.StatisticsOperationFilter>();
     options.OperationFilter<PassByBack.Controllers.PublicProfileOperationFilter>();
+    options.OperationFilter<PassByBack.Controllers.TrustedConnectionOperationFilter>();
 });
 
 
@@ -90,6 +91,7 @@ builder.Services.AddScoped<AccountCredentialsService>();
 builder.Services.AddScoped<UserStatisticsService>();
 builder.Services.AddScoped<UserPublicProfileService>();
 builder.Services.AddScoped<UserReviewsService>();
+builder.Services.AddScoped<TrustedConnectionsService>();
 builder.Services.AddScoped<DelivererOrderService>();
 builder.Services.AddScoped<DealService>();
 builder.Services.AddScoped<SimPaymentService>();

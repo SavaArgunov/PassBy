@@ -11,6 +11,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -79,7 +81,7 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 });
 builder.Logging.ClearProviders();
 builder.WebHost.UseUrls("http://127.0.0.1:0");
-builder.Services.AddControllers().AddApplicationPart(typeof(UserPublicProfileController).Assembly);
+builder.Services.AddControllers(o => o.Filters.Add<TrustedRequestValidationProbe>()).AddApplicationPart(typeof(UserPublicProfileController).Assembly);
 builder.Services.AddSwaggerGen(o =>
 {
     o.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer" });
@@ -87,6 +89,7 @@ builder.Services.AddSwaggerGen(o =>
 });
 builder.Services.AddScoped<AppDbContext>(_ => new ProfileTestDbContext(options));
 builder.Services.AddScoped<UserPublicProfileService>();
+builder.Services.AddScoped<TrustedConnectionsService>();
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
 {
     o.MapInboundClaims = false;
@@ -113,6 +116,21 @@ string Token(string subject, bool expired = false) => new JwtSecurityTokenHandle
     "profile-tests", "profile-tests", [new Claim("sub", subject)],
     expires: DateTime.UtcNow.AddMinutes(expired ? -10 : 10),
     signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256)));
+
+foreach (var (body, expected) in new[]
+{
+    ("{\"receiverUserId\":48}", HttpStatusCode.NoContent),
+    ("{\"receiverUserId\":0}", HttpStatusCode.BadRequest),
+    ("{\"receiverUserId\":-1}", HttpStatusCode.BadRequest),
+    ("{}", HttpStatusCode.BadRequest)
+})
+{
+    using var request = new HttpRequestMessage(HttpMethod.Post, "/api/trusted-connections/requests");
+    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token("1001"));
+    request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+    using var response = await client.SendAsync(request);
+    Check(response.StatusCode == expected, $"Trusted request validation: expected {expected}, got {response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+}
 
 async Task<JsonDocument> Get(long id, string? role = AppRoles.Deliverer, string? viewer = "1001",
     HttpStatusCode expected = HttpStatusCode.OK, bool expired = false)
@@ -277,6 +295,20 @@ sealed class ProfileTestRoleStore : IRoleStore
         throw new NotSupportedException();
 }
 sealed class CapturedProfileSqlException : Exception;
+// Runs after MVC's automatic model validation and prevents the action from accessing a database.
+sealed class TrustedRequestValidationProbe : IActionFilter
+{
+    public void OnActionExecuting(ActionExecutingContext context)
+    {
+        if (context.ActionDescriptor.RouteValues.TryGetValue("controller", out var controller) &&
+            controller == "TrustedConnections" && context.ActionDescriptor.RouteValues["action"] == "Create")
+        {
+            var request = context.ActionArguments["request"] as PassByBack.DTO.Users.CreateTrustedRequest;
+            context.Result = request?.ReceiverUserId == 48 ? new NoContentResult() : new StatusCodeResult(500);
+        }
+    }
+    public void OnActionExecuted(ActionExecutedContext context) { }
+}
 sealed class SuppressProfileConnection : DbConnectionInterceptor
 {
     public override ValueTask<InterceptionResult> ConnectionOpeningAsync(DbConnection connection,
