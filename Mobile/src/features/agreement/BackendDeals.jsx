@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { dealsApi } from '../../api.js'
 import CourierScanner from './CourierScanner.jsx'
+import PublicProfile from '../profile/PublicProfile.jsx'
+import { dealProfileTargets } from '../profile/profileModel.js'
 import {
   statusLabel, roleLabel, dateText, priceText, coordinateText, checkDeal,
   readDeal, actionsFor, deliveryTimeline, participantText,
@@ -29,10 +31,11 @@ function Timeline({ details }) {
   </section>
 }
 
-export default function BackendDeals({ ui, onBack }) {
+export default function BackendDeals({ ui, onBack, viewerId }) {
   const { PageHeader, Button, Footer } = ui
   const [deals, setDeals] = useState([])
   const [selectedId, setSelectedId] = useState(null)
+  const [profileTarget, setProfileTarget] = useState(null)
   const [details, setDetails] = useState(null)
   const [scanMode, setScanMode] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -163,6 +166,11 @@ export default function BackendDeals({ ui, onBack }) {
     }
   }
 
+  if (profileTarget) {
+    return <PublicProfile userId={profileTarget.userId} initialRole={profileTarget.role}
+      ui={ui} onBack={() => setProfileTarget(null)} />
+  }
+
   if (scanMode && details) {
     const actions = actionsFor(details)
     if (scanMode === 'pickup' ? actions.canScanPickup : actions.canScanDelivery) {
@@ -201,6 +209,7 @@ export default function BackendDeals({ ui, onBack }) {
       const { raw, changes, completion } = details
       const { terms, payment, participants } = raw
       const actions = actionsFor(details)
+      const profileTargets = dealProfileTargets(participants, viewerId)
       const pendingGuest = participants.receiverParticipantId != null && participants.receiverUserId == null
       return <>
         <section className="ag-panel ag-state-panel">
@@ -229,14 +238,20 @@ export default function BackendDeals({ ui, onBack }) {
         <section className="ag-panel">
           <h2>Учасники угоди</h2>
           {[
-            ['Кур’єр', participantText(participants.delivererUserId, null)],
-            ['Замовник', participantText(participants.deliveryRequesterUserId, null)],
+            ['Кур’єр', participantText(participants.delivererUserId, null), 'Deliverer'],
+            ['Замовник', participantText(participants.deliveryRequesterUserId, null), 'DeliveryRequester'],
             ['Відправник', participantText(participants.senderUserId, participants.senderParticipantId)],
             ['Отримувач', participantText(participants.receiverUserId, participants.receiverParticipantId)],
-          ].map(([label, text]) => <div key={label} className="ag-participant">
-            <span className="ag-avatar">{label.charAt(0)}</span>
-            <div><b>{label}</b><small>{text}</small></div>
-          </div>)}
+          ].map(([label, text, role]) => {
+            const target = profileTargets.find(item => item.role === role)
+            return <div key={label} className="ag-participant">
+              <span className="ag-avatar">{label.charAt(0)}</span>
+              <div><b>{label}</b><small>{text}</small>
+                {target && <button type="button" className="pbp-participant-link"
+                  disabled={busy} onClick={() => setProfileTarget(target)}>Переглянути профіль</button>}
+              </div>
+            </div>
+          })}
         </section>
 
         {(actions.canScanPickup || actions.canScanDelivery || actions.canCheckPickupCode || actions.canCheckDeliveryCode) && (
