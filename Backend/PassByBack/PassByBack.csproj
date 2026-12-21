@@ -12,6 +12,7 @@
       <Compile Remove="tests/**/*.cs" />
       <Content Remove="tests/**" />
       <InternalsVisibleTo Include="PassByBack.Deals.Tests" />
+      <InternalsVisibleTo Include="PassByBack.Chat.Tests" />
     </ItemGroup>
 
     <ItemGroup>

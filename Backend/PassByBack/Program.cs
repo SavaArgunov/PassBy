@@ -12,6 +12,7 @@ using PassByBack.Authorization;
 using PassByBack.Data;
 using PassByBack.Models.Entities;
 using PassByBack.Services;
+using PassByBack.Services.Chat;
 using PassByBack.Services.Deals;
 using PassByBack.Services.Routing;
 using PassByBack.Services.Search;
@@ -102,6 +103,7 @@ builder.Services.AddHttpClient<IRouteProvider, OsrmRouteProvider>((services, cli
 });
 builder.Services.AddScoped<RouteIncompatibilityCalculator>();
 builder.Services.AddScoped<CompatibleOrderSearchService>();
+builder.Services.AddScoped<ChatService>();
 builder.Services.AddScoped<DealService>();
 builder.Services.AddScoped<SimPaymentService>();
 builder.Services.AddScoped<DealConfirmationService>();
