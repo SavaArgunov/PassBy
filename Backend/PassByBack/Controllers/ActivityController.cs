@@ -60,7 +60,7 @@ public sealed class ActivityController(AppDbContext db) : ControllerBase
     [Authorize(Policy = AppPolicies.RequireDeliveryRequester)]
     public async Task<IActionResult> RequesterOrders([FromQuery] string? status,
         [FromQuery, Range(1, 1000000)] int page = 1, [FromQuery, Range(1, 100)] int pageSize = 20,
-        CancellationToken cancellationToken = default)
+        [FromQuery] bool onlyAvailableAsInitiator = false, CancellationToken cancellationToken = default)
     {
         if (status is not null && status is not ("Draft" or "Private" or "Published" or "Cancelled"))
             return BadRequest(new { message = "Unknown order status" });
@@ -74,6 +74,7 @@ public sealed class ActivityController(AppDbContext db) : ControllerBase
                    shipmentName, shipmentDescription, shipmentWeight, shipmentLength, shipmentDepth, shipmentHeight
             FROM dbo.vDeliveryRequesterIntentDetails
             WHERE authorDeliveryRequesterUserId = {UserId} AND ({status} IS NULL OR orderStatusCode = {status})
+              AND ({onlyAvailableAsInitiator} = 0 OR isAvailableAsInitiator = 1)
             ORDER BY createdAtUtc DESC, deliveryRequesterIntentId DESC OFFSET {offset} ROWS FETCH NEXT {count} ROWS ONLY
             """).ToListAsync(cancellationToken);
         foreach (var item in items) item.CreatedAtUtc = DateTime.SpecifyKind(item.CreatedAtUtc, DateTimeKind.Utc);

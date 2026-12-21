@@ -5,6 +5,13 @@ namespace PassByBack.Models.DelivererOrders;
 
 public class DelivererOrderSearchRequest : IValidatableObject
 {
+    [Range(1, long.MaxValue)]
+    public long? InitiatorOrderId { get; set; }
+    public bool? UseWeight { get; set; }
+    public bool? UseLength { get; set; }
+    public bool? UseDepth { get; set; }
+    public bool? UseHeight { get; set; }
+    public bool? UsePrice { get; set; }
     [ModelBinder(typeof(SearchDepartureTimeModelBinder))]
     public DateTimeOffset? DepartureFrom { get; set; }
 
@@ -75,7 +82,13 @@ public class DelivererOrderSearchRequest : IValidatableObject
                 new[] { nameof(DepartureFrom), nameof(DepartureTo) });
         }
 
-        if (SortBy is not (null or "rewardAsc" or "rewardDesc" or "departureSoonest"))
+        if (InitiatorOrderId is null && (UseWeight.HasValue || UseLength.HasValue || UseDepth.HasValue || UseHeight.HasValue || UsePrice.HasValue))
+            yield return new ValidationResult("Search flags require initiatorOrderId.");
+        if (InitiatorOrderId.HasValue && (DepartureFrom.HasValue || DepartureTo.HasValue || Weight.HasValue || Length.HasValue || Depth.HasValue || Height.HasValue || MinReward.HasValue || MaxReward.HasValue))
+            yield return new ValidationResult("Manual filters cannot be combined with initiatorOrderId.");
+        if (InitiatorOrderId.HasValue && SortBy is not (null or "detourAsc"))
+            yield return new ValidationResult("Only detourAsc is supported for order-based search.");
+        if (InitiatorOrderId is null && SortBy is not (null or "rewardAsc" or "rewardDesc" or "departureSoonest"))
         {
             yield return new ValidationResult(
                 "SortBy must be rewardAsc, rewardDesc or departureSoonest.",

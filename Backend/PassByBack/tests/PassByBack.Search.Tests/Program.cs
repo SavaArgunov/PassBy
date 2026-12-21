@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
 using NetTopologySuite.Geometries;
@@ -24,7 +25,7 @@ using PassByBack.Models.DelivererOrders;
 using PassByBack.Models.Views;
 using PassByBack.Services;
 
-// Executable regression suite: exits nonzero on any failure. Never connects to a database.
+// By default this suite never connects to a database. The live check requires explicit opt-in.
 var checks = 0;
 var now = DateTime.UtcNow;
 var dbOptions = new DbContextOptionsBuilder<AppDbContext>()
@@ -38,7 +39,7 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 builder.Logging.ClearProviders();
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 builder.Services.AddControllers().AddApplicationPart(typeof(DelivererOrderSearchController).Assembly);
-builder.Services.AddSwaggerGen(options => options.OperationFilter<StatisticsOperationFilter>());
+builder.Services.AddSwaggerGen(options => { options.OperationFilter<StatisticsOperationFilter>(); options.OperationFilter<CompatibleSearchOperationFilter>(); });
 builder.Services.AddScoped<AppDbContext>(_ => new SearchTestDbContext(dbOptions));
 builder.Services.AddScoped<DelivererOrderService>();
 builder.Services.AddScoped<UserStatisticsService>();
@@ -261,6 +262,7 @@ Console.WriteLine("PASS: filter combinations and pagination after filtering");
 // Invalid input must be rejected by MVC before querying the database.
 var invalid = new List<string>
 {
+    "initiatorOrderId=0", "useWeight=true", "initiatorOrderId=264&weight=10", "initiatorOrderId=264&sortBy=rewardAsc",
     "page=0", "page=-1", "page=1000001", "page=2147483648", "pageSize=0", "pageSize=101",
     "page=null", "pageSize=abc", "minReward=-0.01", "maxReward=-1",
     "minReward=10&maxReward=9", "minReward=10000000000000000", "maxReward=0.001",
@@ -301,12 +303,17 @@ using (var swaggerScope = app.Services.CreateScope())
         .GetSwagger("v1");
     var operation = swagger.Paths["/api/deliverer/orders/search"]
         .Operations[Microsoft.OpenApi.Models.OperationType.Get];
-    Check(operation.Parameters.Count == 11, "Swagger search parameter count");
+    Check(operation.Parameters.Count == 17, "Swagger search parameter count");
     foreach (var name in new[] { "page", "pageSize", "departureFrom", "departureTo",
         "weight", "length", "depth", "height", "minReward", "maxReward", "sortBy" })
         Check(operation.Parameters.Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase) &&
             !p.Required && p.In == Microsoft.OpenApi.Models.ParameterLocation.Query),
             "Swagger optional query parameter: " + name);
+    Check(operation.Security.Count == 1 && operation.Responses["200"].Content["application/json"].Schema.OneOf.Count == 2,
+        "Swagger describes both existing and order-based search results");
+    Check(swagger.Paths.ContainsKey("/api/requester/orders/search") &&
+          swagger.Paths.ContainsKey("/api/requester/orders/search/{targetId}") &&
+          swagger.Paths.ContainsKey("/api/deliverer/orders/search/{targetId}"), "Swagger exposes both searches and details");
     var statsOperation = swagger.Paths["/api/statistics/me"].Operations[Microsoft.OpenApi.Models.OperationType.Get];
     Check(statsOperation.Security.Count == 1, "Statistics Swagger bearer authentication");
     Check(statsOperation.Responses["200"].Content["application/json"].Examples.Count == 2,
@@ -517,6 +524,229 @@ await using (var sqlDb = new AppDbContext(geoOptions))
     Check(geoCapture.Parameters.Any(p => Equals(p.Value, 9876543210L)), "Geography user ID is parameterized bigint");
 }
 Console.WriteLine("PASS: geography authorization, isolation, mapping, NULL, ranking and SQL query");
+
+// Capture the SQL without connecting to a database. The filter must precede pagination.
+foreach (var onlyAvailable in new[] { false, true })
+{
+    var activityCapture = new SearchSqlCapture();
+    var activityOptions = new DbContextOptionsBuilder<AppDbContext>()
+        .UseSqlServer("Server=unused.invalid;Database=SearchTests;Integrated Security=true",
+            sql => sql.UseNetTopologySuite())
+        .AddInterceptors(new SuppressSearchConnection(), activityCapture).Options;
+    await using var activityDb = new AppDbContext(activityOptions);
+    var controller = new ActivityController(activityDb)
+    {
+        ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext
+        {
+            HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim("sub", "1000") }))
+            }
+        }
+    };
+    try { await controller.RequesterOrders(null, 2, 7, onlyAvailable); }
+    catch (CapturedSearchSqlException) { }
+    var sqlText = activityCapture.Sql ?? "";
+    Check(sqlText.Contains("authorDeliveryRequesterUserId") &&
+          sqlText.IndexOf("isAvailableAsInitiator", StringComparison.OrdinalIgnoreCase) >= 0 &&
+          sqlText.IndexOf("isAvailableAsInitiator", StringComparison.OrdinalIgnoreCase) < sqlText.IndexOf("OFFSET", StringComparison.OrdinalIgnoreCase),
+        "Requester initiator availability is applied before pagination");
+    Check(activityCapture.Parameters.Any(p => Equals(p.Value, onlyAvailable)), "Availability option is parameterized");
+    Check(activityCapture.Parameters.Any(p => Equals(p.Value, 1000L)), "Requester list is scoped to the JWT user");
+}
+Console.WriteLine("PASS: requester initiator filter SQL");
+
+var routingConfig = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+    .AddInMemoryCollection(new Dictionary<string, string?> { ["Routing:BaseUrl"] = "https://routing.test/", ["Routing:BearerToken"] = "test-token" }).Build();
+var routeHandler = new RoutingTestHandler();
+var routeClient = new OsrmRoutingService(new HttpClient(routeHandler), routingConfig);
+var routePoints = new[] { new RoutePoint(50.45, 30.52), new RoutePoint(50.46, 30.54) };
+routeHandler.Body = "{\"code\":\"Ok\",\"routes\":[{\"duration\":123.5}],\"waypoints\":[{\"distance\":0},{\"distance\":1000}]}";
+Check(await routeClient.DurationAsync(routePoints, CancellationToken.None) == 123.5, "OSRM duration in seconds");
+Check(routeHandler.LastUri!.Contains("30.52,50.45;30.54,50.46"), "OSRM longitude and latitude order");
+Check(routeHandler.Authorization == "Bearer test-token", "OSRM proxy receives configured bearer credential");
+Check(routeHandler.LastUri!.Contains("radiuses=1000;1000"), "OSRM receives the snap limit for both waypoints");
+var deliveryPoints = new[] { routePoints[0], new RoutePoint(50.451, 30.521), new RoutePoint(50.455, 30.531), routePoints[1] };
+routeHandler.Body = "{\"code\":\"Ok\",\"routes\":[{\"duration\":123.5}],\"waypoints\":[{\"distance\":1},{\"distance\":2},{\"distance\":3},{\"distance\":4}]}";
+await routeClient.DurationAsync(deliveryPoints, CancellationToken.None);
+Check(routeHandler.LastUri!.Contains("30.52,50.45;30.521,50.451;30.531,50.455;30.54,50.46"), "OSRM preserves pickup and delivery order");
+Check(routeHandler.LastUri!.Contains("radiuses=1000;1000;1000;1000"), "OSRM receives the limit for all four waypoints");
+routeHandler.Body = "{\"code\":\"Ok\",\"routes\":[{\"duration\":1}],\"waypoints\":[{\"distance\":1},{\"distance\":2},{\"distance\":3},{\"distance\":1000.01}]}";
+try { await routeClient.DurationAsync(deliveryPoints, CancellationToken.None); Check(false, "Fourth waypoint outside limit must fail"); }
+catch (RoutingException ex) { Check(ex.Code == "routing_snap_too_far", "Every waypoint is checked"); }
+routeHandler.Body = "{\"code\":\"Ok\",\"routes\":[{\"duration\":123.5}],\"waypoints\":[{\"distance\":0},{\"distance\":1000.01}]}";
+try { await routeClient.DurationAsync(routePoints, CancellationToken.None); Check(false, "Too distant snap must fail"); }
+catch (RoutingException ex) { Check(ex.StatusCode == 422 && ex.Code == "routing_snap_too_far", "Excessive snap rejected"); }
+foreach (var bad in new[] { "[]", "[{\"distance\":0}]", "[{\"distance\":0},{\"distance\":-1}]", "[{\"distance\":0},{}]", "[{\"distance\":0},{\"distance\":\"1\"}]" })
+{
+    routeHandler.Body = "{\"code\":\"Ok\",\"routes\":[{\"duration\":1}],\"waypoints\":" + bad + "}";
+    try { await routeClient.DurationAsync(routePoints, CancellationToken.None); Check(false, "Invalid waypoint must fail"); }
+    catch (RoutingException ex) { Check(ex.StatusCode == 502, "Invalid waypoints rejected"); }
+}
+routeHandler.Body = "{\"code\":\"Ok\",\"routes\":[{\"duration\":1}]}";
+try { await routeClient.DurationAsync(routePoints, CancellationToken.None); Check(false, "Missing waypoints must fail"); }
+catch (RoutingException ex) { Check(ex.StatusCode == 502, "Missing waypoints rejected"); }
+var customConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Routing:BaseUrl"] = "https://routing.test", ["Routing:MaxSnapDistanceMeters"] = "500" }).Build();
+var customClient = new OsrmRoutingService(new HttpClient(routeHandler), customConfig);
+routeHandler.Body = "{\"code\":\"Ok\",\"routes\":[{\"duration\":1}],\"waypoints\":[{\"distance\":500},{\"distance\":0}]}";
+Check(await customClient.DurationAsync(routePoints, CancellationToken.None) == 1 && routeHandler.LastUri!.Contains("radiuses=500;500"), "Configured boundary accepted");
+routeHandler.Body = "{\"code\":\"Ok\",\"routes\":[{\"duration\":1}],\"waypoints\":[{\"distance\":500.01},{\"distance\":0}]}";
+try { await customClient.DurationAsync(routePoints, CancellationToken.None); Check(false, "Custom limit exceeded"); }
+catch (RoutingException ex) { Check(ex.Code == "routing_snap_too_far", "Custom limit enforced"); }
+foreach (var bad in new[] { "", "0", "-1", "NaN", "Infinity", "1e309", "abc" })
+{
+    var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Routing:BaseUrl"] = "https://routing.test", ["Routing:MaxSnapDistanceMeters"] = bad }).Build();
+    try { await new OsrmRoutingService(new HttpClient(routeHandler), config).DurationAsync(routePoints, CancellationToken.None); Check(false, "Invalid radius must fail"); }
+    catch (RoutingException ex) { Check(ex.StatusCode == 503 && ex.Code == "routing_not_configured", "Invalid radius configuration rejected"); }
+}
+var unconfiguredClient = new OsrmRoutingService(new HttpClient(routeHandler), new ConfigurationBuilder().Build());
+try { await unconfiguredClient.DurationAsync(routePoints, CancellationToken.None); Check(false, "Missing routing URL must fail"); }
+catch (RoutingException ex) { Check(ex.StatusCode == 503 && ex.Code == "routing_not_configured", "Missing URL is not a fake successful route"); }
+routeHandler.Status = HttpStatusCode.BadRequest;
+routeHandler.Body = "{\"code\":\"NoRoute\"}";
+Check(await routeClient.DurationAsync(routePoints, CancellationToken.None) is null, "OSRM NoRoute");
+routeHandler.Body = "{\"code\":\"NoSegment\"}";
+try { await routeClient.DurationAsync(routePoints, CancellationToken.None); Check(false, "NoSegment must fail"); }
+catch (RoutingException ex) { Check(ex.StatusCode == 422 && ex.Code == "routing_no_segment", "NoSegment maps to 422"); }
+routeHandler.Status = HttpStatusCode.OK;
+routeHandler.Body = "{\"code\":\"Ok\",\"routes\":[{\"duration\":\"bad\"}]}";
+try { await routeClient.DurationAsync(routePoints, CancellationToken.None); Check(false, "Invalid duration must fail"); }
+catch (RoutingException ex) { Check(ex.StatusCode == 502, "Invalid duration maps to 502"); }
+routeHandler.Failure = new HttpRequestException();
+try { await routeClient.DurationAsync(routePoints, CancellationToken.None); Check(false, "Network failure must fail"); }
+catch (RoutingException ex) { Check(ex.StatusCode == 503, "Network failure maps to 503"); }
+routeHandler.Failure = new TaskCanceledException();
+try { await routeClient.DurationAsync(routePoints, CancellationToken.None); Check(false, "Timeout must fail"); }
+catch (RoutingException ex) { Check(ex.StatusCode == 504, "Timeout maps to 504"); }
+routeHandler.Failure = null;
+using (var cancelled = new CancellationTokenSource())
+{
+    cancelled.Cancel();
+    try { await routeClient.DurationAsync(routePoints, cancelled.Token); Check(false, "Cancellation must propagate"); }
+    catch (OperationCanceledException) { Check(true, "Caller cancellation propagates"); }
+}
+routeHandler.Status = HttpStatusCode.TooManyRequests;
+routeHandler.Body = "{\"code\":\"NoRoute\"}";
+try { await routeClient.DurationAsync(routePoints, CancellationToken.None); Check(false, "Provider error cannot mean no route"); }
+catch (RoutingException ex) { Check(ex.StatusCode == 503, "Provider 429 does not produce an empty successful result"); }
+Console.WriteLine("PASS: OSRM HTTP mapping and errors with test handler");
+var scored = new[]
+{
+    new CompatibleOrder(new SearchPair { DeliveryRequesterIntentId = 1 }, new SearchCompatibility(600, 800, 200)),
+    new CompatibleOrder(new SearchPair { DeliveryRequesterIntentId = 2 }, new SearchCompatibility(600, 700, 100)),
+    new CompatibleOrder(new SearchPair { DeliveryRequesterIntentId = 3 }, new SearchCompatibility(600, 650, 50))
+};
+var routingPlan = new PlannedRouteService();
+var routed = await CompatibleOrderSearchService.CalculateAsync(new[]
+{
+    new SearchPair { DeliveryRequesterIntentId = 1, ReceivingLatitude = 1 },
+    new SearchPair { DeliveryRequesterIntentId = 2, ReceivingLatitude = 2 },
+    new SearchPair { DeliveryRequesterIntentId = 3, ReceivingLatitude = 3 }
+}, "Deliverer", routingPlan, CancellationToken.None);
+var routedPage = CompatibleOrderSearchService.Paginate(routed, "Deliverer", 1, 1);
+Check(routedPage.Items[0].Order.DeliveryRequesterIntentId == 3 && routedPage.HasMore,
+    "NoRoute is excluded and fastest candidate outside first SQL page wins");
+Check(routingPlan.BaseCalls == 1 && routingPlan.DeliveryCalls == 3, "Deliverer baseline is shared within request");
+try
+{
+    await CompatibleOrderSearchService.CalculateAsync(new[] { new SearchPair() }, "Deliverer", new FailingRouteService(false), CancellationToken.None);
+    Check(false, "Missing original route must fail");
+}
+catch (RoutingException ex) { Check(ex.Code == "original_route_unavailable", "Missing original route is not an empty result"); }
+try
+{
+    await CompatibleOrderSearchService.CalculateAsync(new[] { new SearchPair() }, "Deliverer", new FailingRouteService(true), CancellationToken.None);
+    Check(false, "Router failure must fail the full calculation");
+}
+catch (RoutingException ex) { Check(ex.StatusCode == 503, "Router failure is propagated"); }
+try
+{
+    await CompatibleOrderSearchService.CalculateAsync(new[] { new SearchPair() }, "Deliverer", new NegativeRouteService(), CancellationToken.None);
+    Check(false, "Negative route difference must fail");
+}
+catch (RoutingException ex) { Check(ex.Code == "negative_detour", "Negative difference is not silently clamped"); }
+var firstPage = CompatibleOrderSearchService.Paginate(scored, "Deliverer", 1, 2);
+var secondPage = CompatibleOrderSearchService.Paginate(scored, "Deliverer", 2, 2);
+Check(firstPage.Items.Select(x => x.Order.DeliveryRequesterIntentId).SequenceEqual(new long[] { 3, 2 }) && firstPage.HasMore,
+    "Global route sort precedes first page");
+Check(secondPage.Items.Select(x => x.Order.DeliveryRequesterIntentId).SequenceEqual(new long[] { 1 }) && !secondPage.HasMore,
+    "Global route sort and final page");
+foreach (var (subject, path, status) in new[]
+{
+    ((string?)null, "/api/requester/orders/search?initiatorOrderId=180", HttpStatusCode.Unauthorized),
+    ("1000", "/api/requester/orders/search?initiatorOrderId=180", HttpStatusCode.Forbidden),
+    ("1001", "/api/requester/orders/search?initiatorOrderId=0", HttpStatusCode.BadRequest),
+    ("1001", "/api/requester/orders/search?initiatorOrderId=180&sortBy=unknown", HttpStatusCode.BadRequest),
+    ("1001", "/api/requester/orders/search?initiatorOrderId=180&sortBy=", HttpStatusCode.BadRequest),
+    ("1001", "/api/requester/orders/search/264?initiatorOrderId=0", HttpStatusCode.BadRequest),
+    ("1001", "/api/deliverer/orders/search/180?initiatorOrderId=264", HttpStatusCode.Forbidden)
+})
+{
+    using var accessRequest = new HttpRequestMessage(HttpMethod.Get, path);
+    if (subject is not null) accessRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token(subject));
+    using var response = await client.SendAsync(accessRequest);
+    Check(response.StatusCode == status, $"{path} role and input check");
+}
+Console.WriteLine("PASS: route pagination, authorization and validation");
+if (Environment.GetEnvironmentVariable("PASSBY_SEARCH_LIVE_CHECK") == "1")
+{
+    var liveConfig = new ConfigurationBuilder().AddUserSecrets(typeof(AppDbContext).Assembly).Build();
+    var liveConnection = liveConfig.GetConnectionString("DefaultConnection") ?? throw new InvalidOperationException("Missing database configuration");
+    var connectionInfo = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(liveConnection);
+    if (connectionInfo.UserID != "passby_backend" || connectionInfo.IntegratedSecurity)
+        throw new InvalidOperationException("Live test requires passby_backend");
+    var liveOptions = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(liveConnection, sql => sql.UseNetTopologySuite()).Options;
+    await using var liveDb = new AppDbContext(liveOptions);
+    var liveService = new CompatibleOrderSearchService(liveDb, new FakeRouteService());
+    var fromDeliverer = await liveService.SearchAsync(19, "Deliverer", new OrderContextSearchRequest { InitiatorOrderId = 180 }, 1, 20, null, CancellationToken.None);
+    Check(fromDeliverer.Items.Any(x => x.Order.DeliveryRequesterIntentId == 264), "Live requester candidate 264");
+    var fromRequester = await liveService.SearchAsync(74, "DeliveryRequester", new OrderContextSearchRequest { InitiatorOrderId = 264 }, 1, 20, 180, CancellationToken.None);
+    Check(fromRequester.Items.Count == 1 && fromRequester.Items[0].Order.DelivererIntentId == 180, "Live deliverer detail 180");
+    try
+    {
+        await liveService.SearchAsync(19, "Deliverer", new OrderContextSearchRequest { InitiatorOrderId = 179 }, 1, 20, null, CancellationToken.None);
+        Check(false, "A foreign order cannot be used as initiator");
+    }
+    catch (Microsoft.Data.SqlClient.SqlException ex) { Check(ex.Number == 53508, "Foreign initiator rejected by live procedure"); }
+    var liveBuilder = WebApplication.CreateBuilder(new WebApplicationOptions
+    {
+        EnvironmentName = "Testing", ApplicationName = typeof(DelivererOrderSearchController).Assembly.FullName
+    });
+    liveBuilder.Logging.ClearProviders();
+    liveBuilder.WebHost.UseUrls("http://127.0.0.1:0");
+    liveBuilder.Services.AddControllers().AddApplicationPart(typeof(DelivererOrderSearchController).Assembly);
+    liveBuilder.Services.AddDbContext<AppDbContext>(o => o.UseSqlServer(liveConnection, sql => sql.UseNetTopologySuite()));
+    liveBuilder.Services.AddScoped<DelivererOrderService>();
+    liveBuilder.Services.AddScoped<CompatibleOrderSearchService>();
+    liveBuilder.Services.AddSingleton<IRoutingService, FakeRouteService>();
+    liveBuilder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
+    {
+        o.MapInboundClaims = false;
+        o.EventsType = typeof(AccountJwtBearerEvents);
+        o.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true, ValidIssuer = "search-tests", ValidateAudience = true, ValidAudience = "search-tests",
+            ValidateIssuerSigningKey = true, IssuerSigningKey = key, ValidateLifetime = true, ClockSkew = TimeSpan.Zero
+        };
+    });
+    liveBuilder.Services.AddRoleAuthorization();
+    liveBuilder.Services.AddSingleton<IRoleStore, SearchTestRoleStore>();
+    await using var liveApp = liveBuilder.Build();
+    liveApp.UseAuthentication();
+    liveApp.UseAuthorization();
+    liveApp.MapControllers();
+    await liveApp.StartAsync();
+    using var liveHttp = new HttpClient { BaseAddress = new Uri(liveApp.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single()) };
+    using var liveRequest = new HttpRequestMessage(HttpMethod.Get, "/api/requester/orders/search?initiatorOrderId=180&pageSize=20");
+    liveRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token("19"));
+    using var liveResponse = await liveHttp.SendAsync(liveRequest);
+    Check(liveResponse.StatusCode == HttpStatusCode.OK, "HTTP requester search with live SQL and fake router");
+    using var liveJson = JsonDocument.Parse(await liveResponse.Content.ReadAsStringAsync());
+    Check(liveJson.RootElement.GetProperty("items").EnumerateArray().Any(item => item.GetProperty("order").GetProperty("deliveryRequesterIntentId").GetInt64() == 264),
+        "HTTP requester search returns live candidate");
+    await liveApp.StopAsync();
+    Console.WriteLine("PASS: live database search in both directions with fake routing");
+}
 await app.StopAsync();
 Console.WriteLine($"PASS: {checks} assertions");
 
@@ -533,12 +763,63 @@ sealed class SearchTestDbContext(DbContextOptions<AppDbContext> options) : AppDb
     }
 }
 
+sealed class RoutingTestHandler : HttpMessageHandler
+{
+    public string Body { get; set; } = "";
+    public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
+    public Exception? Failure { get; set; }
+    public string? LastUri { get; private set; }
+    public string? Authorization { get; private set; }
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        LastUri = request.RequestUri!.AbsoluteUri;
+        Authorization = request.Headers.Authorization?.ToString();
+        if (Failure is not null) throw Failure;
+        return Task.FromResult(new HttpResponseMessage(Status) { Content = new StringContent(Body) });
+    }
+}
+
+sealed class FakeRouteService : IRoutingService
+{
+    public Task<double?> DurationAsync(IReadOnlyList<RoutePoint> points, CancellationToken cancellationToken)
+        => Task.FromResult<double?>(points.Count == 2 ? 600 : 750);
+}
+
+sealed class PlannedRouteService : IRoutingService
+{
+    private int _baseCalls;
+    private int _deliveryCalls;
+    public int BaseCalls => _baseCalls;
+    public int DeliveryCalls => _deliveryCalls;
+    public Task<double?> DurationAsync(IReadOnlyList<RoutePoint> points, CancellationToken cancellationToken)
+    {
+        if (points.Count == 2) { Interlocked.Increment(ref _baseCalls); return Task.FromResult<double?>(100); }
+        Interlocked.Increment(ref _deliveryCalls);
+        return Task.FromResult<double?>(points[1].Latitude switch { 1 => 300, 2 => null, _ => 150 });
+    }
+}
+
+sealed class FailingRouteService(bool fail) : IRoutingService
+{
+    public Task<double?> DurationAsync(IReadOnlyList<RoutePoint> points, CancellationToken cancellationToken)
+    {
+        if (fail) throw new RoutingException(503, "routing_unavailable");
+        return Task.FromResult<double?>(null);
+    }
+}
+
+sealed class NegativeRouteService : IRoutingService
+{
+    public Task<double?> DurationAsync(IReadOnlyList<RoutePoint> points, CancellationToken cancellationToken)
+        => Task.FromResult<double?>(points.Count == 2 ? 200 : 100);
+}
+
 sealed class SearchTestRoleStore : IRoleStore
 {
     public Task<AccountRoles?> GetAccountRolesAsync(long userId, CancellationToken ct = default)
     {
         AccountRoles? result = userId == 1005 ? null : new AccountRoles(userId, userId == 1002,
-            userId == 1001
+            userId is 1001 or 19
                 ? new[] { new RoleRecord(AppRoles.Deliverer, DateTime.UtcNow, false) }
                 : userId == 1004
                     ? new[]
