@@ -24,6 +24,49 @@ public sealed class DealService(AppDbContext db)
         return deal is null ? null : ToResponse(deal, userId);
     }
 
+    /// <summary>Актуальний стан підтвердження участі відправника й отримувача угоди.</summary>
+    public async Task<DealParticipantsResponse> GetParticipantsAsync(
+        long userId, long dealId, CancellationToken cancellationToken)
+    {
+        var deal = await FindVisibleAsync(userId, dealId, cancellationToken)
+            ?? throw new DealException(DealErrors.DealNotFound);
+        var rows = await ReadAsync(() => db.DealParticipantDetails.AsNoTracking()
+            .Where(x => x.NegotiationId == dealId).ToListAsync(cancellationToken), cancellationToken);
+
+        var isRequester = deal.AuthorDeliveryRequesterUserId == userId;
+        DealParticipantStateResponse? Find(string role) => rows
+            .Where(x => x.ParticipantRoleCode == role)
+            .Select(x => new DealParticipantStateResponse(
+                x.ParticipantId, x.ParticipantRoleCode, x.ParticipantSourceCode, x.ParticipantStatusCode,
+                x.ParticipantStatusCode == "Active", x.IsDeliveryRequester ?? false, x.UserId,
+                x.PhoneParticipantId, x.TrustedConnectionId, x.FirstName, x.LastName,
+                isRequester ? x.PhoneNumber : MaskPhone(x.PhoneNumber)))
+            .FirstOrDefault();
+
+        var sender = Find(DealParticipantRoles.Sender);
+        var receiver = Find(DealParticipantRoles.Receiver);
+        var unconfirmed = new List<string>(2);
+        if (sender is not { IsConfirmed: true }) unconfirmed.Add(DealParticipantRoles.Sender);
+        if (receiver is not { IsConfirmed: true }) unconfirmed.Add(DealParticipantRoles.Receiver);
+        return new DealParticipantsResponse(dealId, sender, receiver, unconfirmed.Count == 0, unconfirmed);
+    }
+
+    /// <summary>Стан підтвердження телефонного запрошення; доступний лише замовнику, який його створив.</summary>
+    public async Task<PhoneParticipantStatusResponse> GetPhoneParticipantAsync(
+        long userId, long phoneParticipantId, CancellationToken cancellationToken)
+    {
+        var row = await ReadAsync(() => db.DealPhoneParticipantDetails.AsNoTracking()
+            .Where(x => x.PhoneParticipantId == phoneParticipantId && x.RequestedByUserId == userId)
+            .SingleOrDefaultAsync(cancellationToken), cancellationToken)
+            ?? throw new DealException(DealErrors.PhoneParticipantNotFound);
+        var status = row.ParticipantStatusCode ?? "Pending";
+        return new PhoneParticipantStatusResponse(row.PhoneParticipantId, status, status == "Active",
+            row.PhoneNumber, row.FirstName, row.LastName, row.CreatedAtUtc, row.ConfirmedAtUtc, row.CancelledAtUtc);
+    }
+
+    internal static string? MaskPhone(string? phone) =>
+        phone is { Length: > 6 } ? phone[..4] + new string('*', phone.Length - 6) + phone[^2..] : phone is null ? null : "***";
+
     public async Task<IReadOnlyList<DealResponse>> GetAllAsync(long userId, bool? active, CancellationToken cancellationToken)
     {
         var rows = await ReadAsync(() => VisibleTo(userId, active: active).ToListAsync(cancellationToken), cancellationToken);

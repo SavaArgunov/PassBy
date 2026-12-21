@@ -25,6 +25,8 @@ public sealed class DealConfirmationService(AppDbContext db, DealService deals, 
         if (HasConfirmed(deal, userId))
             return ToResponse(deal, true);
 
+        RequireParticipantsConfirmed(deal);
+
         var pickupCode = codes.Generate();
         string deliveryCode;
         do { deliveryCode = codes.Generate(); } while (deliveryCode == pickupCode);
@@ -54,6 +56,17 @@ public sealed class DealConfirmationService(AppDbContext db, DealService deals, 
 
         var updated = await deals.FindContractingAsync(userId, dealId, cancellationToken);
         return ToResponse(updated, false);
+    }
+
+    /// <summary>
+    /// Остаточне погодження неможливе, поки призначений відправник або отримувач (зокрема запрошений за телефоном)
+    /// очікує підтвердження участі. Остаточну перевірку виконує також AcceptCollaborativeDeal.
+    /// </summary>
+    internal static void RequireParticipantsConfirmed(CollaborativeDealDetails deal)
+    {
+        if (deal.SenderParticipantId is not null && deal.SenderParticipantStatusCode == "Pending" ||
+            deal.ReceiverParticipantId is not null && deal.ReceiverParticipantStatusCode == "Pending")
+            throw new DealException(DealErrors.ParticipantNotConfirmed);
     }
 
     internal static bool HasConfirmed(CollaborativeDealDetails deal, long userId) =>

@@ -26,8 +26,10 @@ public static class DealErrors
     public static readonly DealError DelivererOnly = new(403, "deliverer_only", "Підтвердження доставки виконує лише кур'єр.");
     public static readonly DealError AccountUnavailable = new(403, "account_unavailable", "Акаунт учасника недоступний.");
     public static readonly DealError CodesNotAvailableToUser = new(403, "codes_not_available_to_user", "Коди підтвердження призначені для відправника та отримувача.");
+    public static readonly DealError PhoneParticipantNotFound = new(404, "phone_participant_not_found", "Телефонного учасника не знайдено.");
     public static readonly DealError DealNotFound = new(404, "deal_not_found", "Угоду не знайдено.");
     public static readonly DealError InteractionNotFound = new(404, "interaction_not_found", "Взаємодію не знайдено.");
+    public static readonly DealError ParticipantNotConfirmed = new(409, "participant_not_confirmed", "Угоду не можна остаточно погодити, доки відправник і отримувач не підтвердили участь.");
     public static readonly DealError InteractionNotMutual = new(409, "interaction_not_mutual", "Взаємодію ще не погоджено обома сторонами.");
     public static readonly DealError OrdersNotEligible = new(409, "orders_not_eligible", "Пов'язані замовлення не можуть брати участь в угоді.");
     public static readonly DealError ActiveDealExists = new(409, "active_deal_exists", "Одне із замовлень зарезервоване або вже виконане.");

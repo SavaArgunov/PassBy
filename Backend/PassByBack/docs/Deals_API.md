@@ -26,6 +26,8 @@
 | POST | `/api/deals/interactions/{interactionContextId}/participants` | Створити учасника доставки, 201, лише замовник |
 | GET | `/api/deals/{dealId}/confirmation` | Поточна редакція, погодження сторін |
 | POST | `/api/deals/{dealId}/confirmation` | Погодити конкретну редакцію |
+| GET | `/api/deals/{dealId}/participants` | Стан підтвердження участі відправника й отримувача |
+| GET | `/api/deals/phone-participants/{phoneParticipantId}` | Стан телефонного запрошення (лише замовник, який його створив) |
 | POST | `/api/deals/{dealId}/payment-method` | Вибрати свій платіжний метод (існуючий та активний) |
 | GET | `/api/deals/{dealId}/confirmation-codes` | Код для QR учасника: відправник — код передачі, отримувач — код вручення |
 | GET | `/api/deals/{dealId}/stage` | Поточний факт фізичної доставки |
@@ -74,6 +76,30 @@
 ```
 
 У `PUT /terms` та `POST /confirmation` дозволено також старе поле `expectedTermsRevision` із поточним порядковим номером цієї угоди. Якщо обидва поля присутні, обидва мають відповідати поточній редакції. Після 409 `terms_revision_outdated` клієнт оновлює умови і просить користувача підтвердити їх повторно. Повторне погодження тієї самої редакції повертає `alreadyConfirmed: true`. Відсутність очікуваної редакції — 400 `revision_required`.
+
+### Підтвердження участі
+
+`GET /api/deals/{dealId}/participants` (доступний кур'єру, замовнику й активним відправнику/отримувачу угоди):
+
+```json
+{
+  "dealId": 5,
+  "sender":   { "participantId": 10, "roleCode": "Sender", "sourceCode": "DeliveryRequester", "statusCode": "Active",
+                "isConfirmed": true, "isDeliveryRequester": true, "userId": 44, "phoneParticipantId": null,
+                "trustedConnectionId": null, "firstName": "Олена", "lastName": "Іваненко", "phoneNumber": null },
+  "receiver": { "participantId": 11, "roleCode": "Receiver", "sourceCode": "PhoneParticipant", "statusCode": "Pending",
+                "isConfirmed": false, "isDeliveryRequester": false, "userId": null, "phoneParticipantId": 9,
+                "trustedConnectionId": null, "firstName": null, "lastName": null, "phoneNumber": "+380*******67" },
+  "areAllConfirmed": false,
+  "unconfirmedRoles": ["Receiver"]
+}
+```
+
+`statusCode`: `Pending` — очікується підтвердження, `Active` — підтверджено, `Rejected` — відхилено. Повний номер телефону бачить лише замовник, іншим сторонам він маскується. `sender`/`receiver` — `null`, якщо учасника ще не призначено.
+
+`GET /api/deals/phone-participants/{phoneParticipantId}` повертає `statusCode`, `isConfirmed`, номер, ім'я та час створення/підтвердження/скасування; чужий або відсутній запис — 404 `phone_participant_not_found`.
+
+**Обмеження погодження.** `POST /confirmation` повертає 409 `participant_not_confirmed`, поки призначений відправник або отримувач у стані `Pending` (наприклад, запрошений за телефоном і ще не підтвердив участь). Відхилений (`Rejected`) та відсутній учасник блокуються процедурою `AcceptCollaborativeDeal` (відповіді 400 `participant_unavailable` / 409 `incomplete_terms`).
 
 ## Виконання та оплата
 

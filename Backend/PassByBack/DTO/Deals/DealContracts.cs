@@ -198,3 +198,36 @@ public sealed record DeliveryCompletionResponse(
     DateTime? CompletedAtUtc,
     long? ConfirmedByUserId,
     bool? WasRecorded = null);
+
+/// <summary>Стан участі відправника або отримувача. Номер телефону видається повністю лише замовнику.</summary>
+public sealed record DealParticipantStateResponse(
+    long ParticipantId,
+    string? RoleCode,
+    string? SourceCode,
+    string? StatusCode,
+    bool IsConfirmed,
+    bool IsDeliveryRequester,
+    long? UserId,
+    long? PhoneParticipantId,
+    long? TrustedConnectionId,
+    string? FirstName,
+    string? LastName,
+    string? PhoneNumber);
+
+public sealed record DealParticipantsResponse(
+    long DealId,
+    DealParticipantStateResponse? Sender,
+    DealParticipantStateResponse? Receiver,
+    bool AreAllConfirmed,
+    IReadOnlyList<string> UnconfirmedRoles);
+
+public sealed record PhoneParticipantStatusResponse(
+    long PhoneParticipantId,
+    string StatusCode,
+    bool IsConfirmed,
+    string PhoneNumber,
+    string? FirstName,
+    string? LastName,
+    DateTime CreatedAtUtc,
+    DateTime? ConfirmedAtUtc,
+    DateTime? CancelledAtUtc);

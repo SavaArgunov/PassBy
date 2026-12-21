@@ -64,6 +64,17 @@ public sealed class DealsController(DealService deals, DealConfirmationService c
         CreateDealParticipantRequest request, CancellationToken cancellationToken) =>
         StatusCode(201, await deals.CreateParticipantAsync(UserId, interactionContextId, request, cancellationToken));
 
+    /// <summary>Стан підтвердження участі відправника й отримувача угоди.</summary>
+    [HttpGet("{dealId:long:min(1)}/participants")]
+    public Task<DealParticipantsResponse> GetParticipants(long dealId, CancellationToken cancellationToken) =>
+        deals.GetParticipantsAsync(UserId, dealId, cancellationToken);
+
+    /// <summary>Стан підтвердження телефонного запрошення замовника.</summary>
+    [HttpGet("phone-participants/{phoneParticipantId:long:min(1)}")]
+    public Task<PhoneParticipantStatusResponse> GetPhoneParticipant(long phoneParticipantId,
+        CancellationToken cancellationToken) =>
+        deals.GetPhoneParticipantAsync(UserId, phoneParticipantId, cancellationToken);
+
     [HttpPost("{dealId:long:min(1)}/payment-method")]
     public Task<DealResponse> SelectPaymentMethod(long dealId, SelectDealPaymentMethodRequest request,
         CancellationToken cancellationToken) => deals.SelectPaymentMethodAsync(UserId, dealId, request.PaymentMethodId, cancellationToken);
