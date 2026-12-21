@@ -39,7 +39,6 @@ builder.Services.AddSwaggerGen(options =>
     options.OperationFilter<PassByBack.Controllers.PublicProfileOperationFilter>();
     options.OperationFilter<PassByBack.Controllers.TrustedConnectionOperationFilter>();
     options.OperationFilter<PassByBack.Controllers.InteractionOperationFilter>();
-    options.OperationFilter<PassByBack.Controllers.CompatibleSearchOperationFilter>();
     options.OperationFilter<PassByBack.Controllers.PhoneInvitationOperationFilter>();
 });
 
@@ -98,10 +97,6 @@ builder.Services.AddScoped<UserReviewsService>();
 builder.Services.AddScoped<TrustedConnectionsService>();
 builder.Services.AddScoped<IInteractionService, InteractionService>();
 builder.Services.AddScoped<DelivererOrderService>();
-// A plain client avoids logging route URLs, which contain location coordinates.
-builder.Services.AddSingleton(new HttpClient());
-builder.Services.AddSingleton<IRoutingService, OsrmRoutingService>();
-builder.Services.AddScoped<CompatibleOrderSearchService>();
 builder.Services.AddScoped<DealService>();
 builder.Services.AddScoped<SimPaymentService>();
 builder.Services.AddScoped<DealConfirmationService>();
