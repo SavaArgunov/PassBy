@@ -47,6 +47,18 @@ services:
         fi
         $$SQLCMD -b -f 65001 -i /scripts/03-prepare-verification-dev.sql
 
+  # Маршрутизатор OSRM (OpenStreetMap). Дані готує Routing/prepare.sh, запуск:
+  #   docker compose -f docker-compose.dev.yml --profile routing up osrm
+  # --max-table-size 1000: матриці часу для комбінованого пошуку (типовий ліміт OSRM — 100 точок).
+  osrm:
+    image: ghcr.io/project-osrm/osrm-backend:latest
+    profiles: ["routing"]
+    command: ["osrm-routed", "--algorithm", "mld", "--max-table-size", "1000", "/data/map.osrm"]
+    volumes:
+      - ./Routing/data:/data:ro
+    ports:
+      - "127.0.0.1:5000:5000"
+
   api:
     build: ./Backend/PassByBack
     depends_on:
@@ -60,6 +72,7 @@ services:
       Verification__MockBank__AzureTestDatabase: ${PASSBY_MOCK_BANK_AZURE_DATABASE:-}
       ASPNETCORE_ENVIRONMENT: Development
       Jwt__Key: ${JWT_KEY:-dev-only-key-change-me-0123456789abcdef}
+      Routing__BaseUrl: ${ROUTING_BASE_URL:-http://osrm:5000}
       Jwt__Issuer: PassByBack
       Jwt__Audience: PassByClients
       # Ключ AES-256 (base64, 32 байти) для шифрування кодів підтвердження угод.
