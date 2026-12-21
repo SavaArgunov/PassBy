@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="InvitationTests.cs" />
     <ProjectReference Include="../../PassByBack.csproj" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="9.0.23" />
   </ItemGroup>

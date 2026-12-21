@@ -150,7 +150,23 @@ public sealed record DealConfirmationResponse(
 public sealed record CreateDealParticipantRequest(
     [Required, StringLength(64)] string ParticipantSourceCode,
     [Range(typeof(long), "1", "9223372036854775807")] long? TrustedConnectionId = null,
-    [StringLength(16)] string? PhoneNumber = null);
+    [StringLength(16), RegularExpression(@"\A\+[1-9][0-9]{1,14}\z")] string? PhoneNumber = null) : IValidatableObject
+{
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (ParticipantSourceCode == "PhoneParticipant" &&
+            (string.IsNullOrEmpty(PhoneNumber) || TrustedConnectionId.HasValue))
+            yield return new ValidationResult("PhoneParticipant requires only an E.164 phone number.");
+    }
+}
+
+public sealed record PhoneInvitationStatus(long DealId, long ParticipantId, string Role,
+    string ParticipantStatusCode, string LinkStatus, DateTime? ExpiresAtUtc);
+
+public sealed record PhoneInvitationLink(string InvitationUrl, DateTime ExpiresAtUtc)
+{
+    public override string ToString() => nameof(PhoneInvitationLink);
+}
 
 public sealed record CreateDealParticipantResponse(
     long ParticipantId,

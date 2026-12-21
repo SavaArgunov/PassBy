@@ -11,6 +11,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -79,14 +81,16 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 });
 builder.Logging.ClearProviders();
 builder.WebHost.UseUrls("http://127.0.0.1:0");
-builder.Services.AddControllers().AddApplicationPart(typeof(UserPublicProfileController).Assembly);
+builder.Services.AddControllers(o => o.Filters.Add<TrustedRequestValidationProbe>()).AddApplicationPart(typeof(UserPublicProfileController).Assembly);
 builder.Services.AddSwaggerGen(o =>
 {
     o.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer" });
     o.OperationFilter<PublicProfileOperationFilter>();
+    o.OperationFilter<TrustedConnectionOperationFilter>();
 });
 builder.Services.AddScoped<AppDbContext>(_ => new ProfileTestDbContext(options));
 builder.Services.AddScoped<UserPublicProfileService>();
+builder.Services.AddScoped<TrustedConnectionsService>();
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
 {
     o.MapInboundClaims = false;
@@ -98,9 +102,11 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
     };
 });
 builder.Services.AddRoleAuthorization();
+builder.Services.AddRateLimiter(PhoneSearchRateLimit.Configure);
 builder.Services.AddSingleton<IRoleStore, ProfileTestRoleStore>();
 await using var app = builder.Build();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
 await app.StartAsync();
@@ -113,6 +119,77 @@ string Token(string subject, bool expired = false) => new JwtSecurityTokenHandle
     "profile-tests", "profile-tests", [new Claim("sub", subject)],
     expires: DateTime.UtcNow.AddMinutes(expired ? -10 : 10),
     signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256)));
+
+foreach (var (body, expected) in new[]
+{
+    ("{\"receiverUserId\":48}", HttpStatusCode.NoContent),
+    ("{\"receiverUserId\":0}", HttpStatusCode.BadRequest),
+    ("{\"receiverUserId\":-1}", HttpStatusCode.BadRequest),
+    ("{}", HttpStatusCode.BadRequest)
+})
+{
+    using var request = new HttpRequestMessage(HttpMethod.Post, "/api/trusted-connections/requests");
+    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token("1001"));
+    request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+    using var response = await client.SendAsync(request);
+    Check(response.StatusCode == expected, $"Trusted request validation: expected {expected}, got {response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+}
+
+// The probe intercepts successful validation before the action can access any database.
+foreach (var (body, expected) in new[]
+{
+    ("{\"phoneNumber\":\"+380991234567\"}", HttpStatusCode.NoContent),
+    ("{\"phoneNumber\":\"380991234567\"}", HttpStatusCode.BadRequest),
+    ("{\"phoneNumber\":\"+012345\"}", HttpStatusCode.BadRequest),
+    ("{\"phoneNumber\":\"+123\\n\"}", HttpStatusCode.BadRequest),
+    ("{}", HttpStatusCode.BadRequest)
+})
+{
+    using var request = new HttpRequestMessage(HttpMethod.Post, "/api/trusted-connections/search");
+    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token("1001"));
+    request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+    using var response = await client.SendAsync(request);
+    Check(response.StatusCode == expected, $"Phone validation: expected {expected}, got {response.StatusCode}");
+}
+for (var index = 0; index < 6; index++)
+{
+    using var request = new HttpRequestMessage(HttpMethod.Post, "/api/trusted-connections/search");
+    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token("1001"));
+    request.Content = new StringContent("{\"phoneNumber\":\"+380991234567\"}", System.Text.Encoding.UTF8, "application/json");
+    using var response = await client.SendAsync(request);
+    Check(response.StatusCode == (index < 5 ? HttpStatusCode.NoContent : HttpStatusCode.TooManyRequests), "Phone search limit is 10 requests per authenticated user");
+}
+using (var request = new HttpRequestMessage(HttpMethod.Post, "/api/trusted-connections/search"))
+{
+    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token("1002"));
+    request.Content = new StringContent("{\"phoneNumber\":\"+380991234567\"}", System.Text.Encoding.UTF8, "application/json");
+    using var response = await client.SendAsync(request);
+    Check(response.StatusCode == HttpStatusCode.NoContent, "A different user has an independent rate limit");
+}
+using (var request = new HttpRequestMessage(HttpMethod.Post, "/api/trusted-connections/search"))
+{
+    request.Content = new StringContent("{\"phoneNumber\":\"+380991234567\"}", System.Text.Encoding.UTF8, "application/json");
+    using var response = await client.SendAsync(request);
+    Check(response.StatusCode == HttpStatusCode.Unauthorized, "Phone search requires authentication");
+}
+using (var request = new HttpRequestMessage(HttpMethod.Post, "/api/trusted-connections/search"))
+{
+    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token("1004"));
+    request.Content = new StringContent("{\"phoneNumber\":\"+380991234567\"}", System.Text.Encoding.UTF8, "application/json");
+    using var response = await client.SendAsync(request);
+    Check(response.StatusCode == HttpStatusCode.Forbidden, "Phone search requires an active role");
+}
+using (var request = new HttpRequestMessage(HttpMethod.Post, "/api/trusted-connections/1/terminate"))
+{
+    using var response = await client.SendAsync(request);
+    Check(response.StatusCode == HttpStatusCode.Unauthorized, "Termination requires authentication");
+}
+using (var request = new HttpRequestMessage(HttpMethod.Post, "/api/trusted-connections/0/terminate"))
+{
+    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token("1001"));
+    using var response = await client.SendAsync(request);
+    Check(response.StatusCode == HttpStatusCode.NotFound, "Termination route requires a positive ID");
+}
 
 async Task<JsonDocument> Get(long id, string? role = AppRoles.Deliverer, string? viewer = "1001",
     HttpStatusCode expected = HttpStatusCode.OK, bool expired = false)
@@ -184,6 +261,10 @@ foreach (var viewer in new[] { "1004", "1006" })
     using (await Get(target, viewer: viewer, expected: HttpStatusCode.Forbidden)) { }
 
 var swagger = app.Services.GetRequiredService<ISwaggerProvider>().GetSwagger("v1");
+var phoneOperation = swagger.Paths["/api/trusted-connections/search"].Operations[OperationType.Post];
+var terminationOperation = swagger.Paths["/api/trusted-connections/{connectionId}/terminate"].Operations[OperationType.Post];
+Check(phoneOperation.Description.Contains("10 requests") && phoneOperation.Responses.ContainsKey("429"), "Swagger documents phone search throttling");
+Check(terminationOperation.Description.Contains("active agreed deal") && terminationOperation.Responses.ContainsKey("409"), "Swagger documents termination conflict");
 var operation = swagger.Paths["/api/users/{userId}/public-profile"].Operations[OperationType.Get];
 Check(operation.Security.Count == 1 && operation.Parameters.Single(x => x.Name == "role").Required,
     "Swagger describes authentication and required role");
@@ -277,6 +358,25 @@ sealed class ProfileTestRoleStore : IRoleStore
         throw new NotSupportedException();
 }
 sealed class CapturedProfileSqlException : Exception;
+// Runs after MVC's automatic model validation and prevents the action from accessing a database.
+sealed class TrustedRequestValidationProbe : IActionFilter
+{
+    public void OnActionExecuting(ActionExecutingContext context)
+    {
+        if (context.ActionDescriptor.RouteValues.TryGetValue("controller", out var controller) &&
+            controller == "TrustedConnections" && context.ActionDescriptor.RouteValues["action"] == "Search")
+        {
+            var request = context.ActionArguments["request"] as PassByBack.DTO.Users.SearchTrustedUserRequest;
+            context.Result = request?.PhoneNumber == "+380991234567" ? new NoContentResult() : new StatusCodeResult(500);
+        }
+        else if (controller == "TrustedConnections" && context.ActionDescriptor.RouteValues["action"] == "Create")
+        {
+            var request = context.ActionArguments["request"] as PassByBack.DTO.Users.CreateTrustedRequest;
+            context.Result = request?.ReceiverUserId == 48 ? new NoContentResult() : new StatusCodeResult(500);
+        }
+    }
+    public void OnActionExecuted(ActionExecutedContext context) { }
+}
 sealed class SuppressProfileConnection : DbConnectionInterceptor
 {
     public override ValueTask<InterceptionResult> ConnectionOpeningAsync(DbConnection connection,

@@ -1,5 +1,7 @@
 # Угоди PassBy — API Sprint 3–4
 
+**Тимчасове обмеження для демонстрації.** Створення `PhoneParticipant` і методи запрошення повертають 503 `invitation_service_unavailable`. Telegram webhook не підключений. Доступні учасники `DeliveryRequester` і `TrustedConnection`. Раніше створених телефонних учасників автоматично не видалено і призначення їх ID через умови угоди окремо не заблоковане.
+
 Контракт звірено зі знімком `PassBy_Audit_2026-12-15_21-39-10.json` від 15.12.2026. Читання актуальної Azure SQL під `passby_backend` було недоступне (timeout). Документ `../../../Docs/Deals.md` описує попередню модель листопада.
 
 ## Модель та доступ
@@ -24,6 +26,8 @@
 | PUT | `/api/deals/{dealId}/terms` | Нова редакція |
 | POST | `/api/deals/{dealId}/cancel` | Скасування до передачі посилки, якщо фінансовий стан дозволяє |
 | POST | `/api/deals/interactions/{interactionContextId}/participants` | Створити учасника доставки, 201, лише замовник |
+| POST | `/api/deals/{dealId}/participants/{participantId}/invitation` | Тимчасово недоступний, 503 для авторизованого замовника |
+| GET | `/api/deals/{dealId}/participants/{participantId}/invitation` | Тимчасово недоступний, 503 для авторизованого замовника |
 | GET | `/api/deals/{dealId}/confirmation` | Поточна редакція, погодження сторін |
 | POST | `/api/deals/{dealId}/confirmation` | Погодити конкретну редакцію |
 | GET | `/api/deals/{dealId}/participants` | Стан підтвердження участі відправника й отримувача |
@@ -55,7 +59,7 @@
 
 - `{ "participantSourceCode": "DeliveryRequester" }`
 - `{ "participantSourceCode": "TrustedConnection", "trustedConnectionId": 42 }`
-- `{ "participantSourceCode": "PhoneParticipant", "phoneNumber": "<номер у форматі E.164>" }` (стан Pending; підтвердження номера потребує окремого OTP-механізму, якого в цьому backend ще немає).
+- `PhoneParticipant` тимчасово недоступний, створення повертає 503 після валідації запиту.
 
 Відповідь містить `participantId`, `participantSourceCode`, `participantStatusCode`, `requesterUserId`, `trustedConnectionId`, `phoneParticipantId`. Замовник використовує отримані ID у новій редакції. `senderUserId`/`receiverUserId` у запитах більше не підтримуються.
 
@@ -99,7 +103,7 @@
 
 `GET /api/deals/phone-participants/{phoneParticipantId}` повертає `statusCode`, `isConfirmed`, номер, ім'я та час створення/підтвердження/скасування; чужий або відсутній запис — 404 `phone_participant_not_found`.
 
-**Обмеження погодження.** `POST /confirmation` повертає 409 `participant_not_confirmed`, поки призначений відправник або отримувач у стані `Pending` (наприклад, запрошений за телефоном і ще не підтвердив участь). Відхилений (`Rejected`) та відсутній учасник блокуються процедурою `AcceptCollaborativeDeal` (відповіді 400 `participant_unavailable` / 409 `incomplete_terms`).
+**Обмеження погодження.** `POST /confirmation` повертає 400 `participant_unavailable`, поки призначений відправник або отримувач не в стані `Active` (зокрема запрошений за телефоном і ще не підтвердив участь). Остаточну перевірку виконує також `AcceptCollaborativeDeal`.
 
 ## Виконання та оплата
 

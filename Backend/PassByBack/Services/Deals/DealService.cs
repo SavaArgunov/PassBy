@@ -135,6 +135,8 @@ public sealed class DealService(AppDbContext db)
     public async Task<CreateDealParticipantResponse> CreateParticipantAsync(long userId, long interactionContextId,
         CreateDealParticipantRequest request, CancellationToken cancellationToken)
     {
+        if (string.Equals(request.ParticipantSourceCode?.Trim(), "PhoneParticipant", StringComparison.OrdinalIgnoreCase))
+            throw new DealException(DealErrors.PhoneInvitationsDisabled);
         var role = await FindInteractionRoleAsync(userId, interactionContextId, cancellationToken);
         if (role != DealParticipantRoles.DeliveryRequester)
             throw new DealException(DealErrors.RequesterOnly);

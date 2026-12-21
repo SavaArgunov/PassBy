@@ -11,6 +11,8 @@ public sealed class DealException(DealError error) : Exception(error.Message)
 
 public static class DealErrors
 {
+    public static readonly DealError PhoneInvitationsDisabled = new(503, "invitation_service_unavailable",
+        "Запрошення тимчасово недоступні.");
     public static readonly DealError InvalidTerms = new(400, "invalid_terms", "Некоректні умови угоди.");
     public static readonly DealError RevisionRequired = new(400, "revision_required", "Вкажіть ідентифікатор редакції умов угоди.");
     public static readonly DealError TermsUnchanged = new(400, "terms_unchanged", "Нова редакція повинна змінювати хоча б одну умову угоди.");
@@ -29,7 +31,6 @@ public static class DealErrors
     public static readonly DealError PhoneParticipantNotFound = new(404, "phone_participant_not_found", "Телефонного учасника не знайдено.");
     public static readonly DealError DealNotFound = new(404, "deal_not_found", "Угоду не знайдено.");
     public static readonly DealError InteractionNotFound = new(404, "interaction_not_found", "Взаємодію не знайдено.");
-    public static readonly DealError ParticipantNotConfirmed = new(409, "participant_not_confirmed", "Угоду не можна остаточно погодити, доки відправник і отримувач не підтвердили участь.");
     public static readonly DealError InteractionNotMutual = new(409, "interaction_not_mutual", "Взаємодію ще не погоджено обома сторонами.");
     public static readonly DealError OrdersNotEligible = new(409, "orders_not_eligible", "Пов'язані замовлення не можуть брати участь в угоді.");
     public static readonly DealError ActiveDealExists = new(409, "active_deal_exists", "Одне із замовлень зарезервоване або вже виконане.");
@@ -60,7 +61,7 @@ public static class DealErrors
         52120 or 52122 or 51453 => TermsRevisionOutdated,
         52121 or 51449 or 51450 => DealNotDraft,
         52123 => TermsUnchanged,
-        52125 or 52209 or 52210 or 52823 or 52909 or 52910 => ParticipantUnavailable,
+        52125 or 52209 or 52210 or 52823 or 52909 or 52910 or 59971 => ParticipantUnavailable,
         51442 or 51443 or 51444 or 52206 or 52207 or 52208 or 52303 or 52305 or 52403 or 52503 or 52515
             or 52903 or 52904 or 52911 or 52912 => InvalidTerms,
         51445 or 51447 or 51448 or 52306 or 52309 or 52404 or 52504 or 52506 or 52507 => DealNotFound,
