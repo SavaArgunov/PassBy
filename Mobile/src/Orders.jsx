@@ -63,8 +63,9 @@ export default function Orders({
   initialRole = 'sender',
   onBack
 }) {
-  const parcelKey = `passby-parcels:${account?.email || 'demo'}`
-  const orderKey = `passby-orders:${account?.email || 'demo'}`
+  const ownerKey = account?.userId ? `user-${account.userId}` : account?.email || 'demo'
+  const parcelKey = `passby-parcels:${ownerKey}`
+  const orderKey = `passby-orders:${ownerKey}`
 
   const [screen, setScreen] = useState(initialScreen)
   const [role, setRole] = useState(initialRole)
