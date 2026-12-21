@@ -12,7 +12,10 @@ using PassByBack.Authorization;
 using PassByBack.Data;
 using PassByBack.Models.Entities;
 using PassByBack.Services;
+using PassByBack.Services.Chat;
 using PassByBack.Services.Deals;
+using PassByBack.Services.Routing;
+using PassByBack.Services.Search;
 using PassByBack.Services.Verification;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -97,6 +100,16 @@ builder.Services.AddScoped<UserReviewsService>();
 builder.Services.AddScoped<TrustedConnectionsService>();
 builder.Services.AddScoped<IInteractionService, InteractionService>();
 builder.Services.AddScoped<DelivererOrderService>();
+builder.Services.Configure<RoutingOptions>(builder.Configuration.GetSection(RoutingOptions.SectionName));
+builder.Services.AddHttpClient<IRouteProvider, OsrmRouteProvider>((services, client) =>
+{
+    var routing = services.GetRequiredService<Microsoft.Extensions.Options.IOptions<RoutingOptions>>().Value;
+    client.BaseAddress = new Uri(routing.BaseUrl.TrimEnd('/') + "/");
+    client.Timeout = TimeSpan.FromSeconds(routing.TimeoutSeconds);
+});
+builder.Services.AddScoped<RouteIncompatibilityCalculator>();
+builder.Services.AddScoped<CompatibleOrderSearchService>();
+builder.Services.AddScoped<ChatService>();
 builder.Services.AddScoped<DealService>();
 builder.Services.AddScoped<SimPaymentService>();
 builder.Services.AddScoped<DealConfirmationService>();

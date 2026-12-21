@@ -96,6 +96,49 @@ Check((await deals.GetAllAsync(deliverer, true, ct)).Count == 2, "List includes 
 Check((await deals.GetAsync(deliverer, incomplete.NegotiationId, ct))!.Terms.SenderParticipantId is null,
     "Left join retains partial negotiation");
 
+// Participant confirmation state API and the approval restriction.
+var participants = await deals.GetParticipantsAsync(deliverer, dealId, ct);
+Check(participants is { AreAllConfirmed: true } && participants.Sender!.UserId == requester &&
+      participants.Receiver!.UserId == recipient && participants.UnconfirmedRoles.Count == 0, "Confirmed participants state");
+var phoneDeal = new CollaborativeDealDetails
+{
+    NegotiationId = dealId + 2, InteractionContextId = 32, DelivererIntentId = 33, DeliveryRequesterIntentId = 34,
+    AuthorDelivererUserId = deliverer, AuthorDeliveryRequesterUserId = requester, CreatedAtUtc = now,
+    Currency = "UAH", DealExecutionStatusCode = "Draft", IsActive = true, TermsRevision = 1,
+    LatestRevisionId = revision + 2, LastProposedByUserId = requester, DeliveryRequesterAccepted = true,
+    SenderParticipantId = 70, ReceiverParticipantId = 71, SenderParticipantStatusCode = "Active",
+    ReceiverParticipantStatusCode = "Pending"
+};
+db.CollaborativeDealDetails.Add(phoneDeal);
+db.DealParticipantDetails.AddRange(
+    new DealParticipantDetails { NegotiationId = phoneDeal.NegotiationId, ParticipantId = 70, UserId = requester,
+        ParticipantRoleCode = "Sender", ParticipantStatusCode = "Active", ParticipantSourceCode = "DeliveryRequester",
+        IsDeliveryRequester = true },
+    new DealParticipantDetails { NegotiationId = phoneDeal.NegotiationId, ParticipantId = 71,
+        ParticipantRoleCode = "Receiver", ParticipantStatusCode = "Pending", ParticipantSourceCode = "PhoneParticipant",
+        PhoneParticipantId = 9, PhoneNumber = "+380991234567" });
+db.DealPhoneParticipantDetails.Add(new DealPhoneParticipantDetails
+{
+    PhoneParticipantId = 9, PhoneNumber = "+380991234567", CreatedAtUtc = now, RequestedByUserId = requester,
+    ParticipantStatusCode = "Pending"
+});
+await db.SaveChangesAsync();
+var pending = await deals.GetParticipantsAsync(requester, phoneDeal.NegotiationId, ct);
+Check(!pending.AreAllConfirmed && pending.UnconfirmedRoles.SequenceEqual(["Receiver"]) &&
+      pending.Receiver!.StatusCode == "Pending" && !pending.Receiver.IsConfirmed, "Pending phone participant state");
+Check(pending.Receiver!.PhoneNumber == "+380991234567", "Requester sees the full invited phone number");
+Check((await deals.GetParticipantsAsync(deliverer, phoneDeal.NegotiationId, ct)).Receiver!.PhoneNumber == "+380*******67",
+    "Courier sees a masked phone number");
+await ExpectError(() => deals.GetParticipantsAsync(100, phoneDeal.NegotiationId, ct), DealErrors.DealNotFound);
+Check((await deals.GetPhoneParticipantAsync(requester, 9, ct)) is { StatusCode: "Pending", IsConfirmed: false },
+    "Phone participant status for its inviter");
+await ExpectError(() => deals.GetPhoneParticipantAsync(deliverer, 9, ct), DealErrors.PhoneParticipantNotFound);
+await ExpectError(() => confirmations.ConfirmAsync(deliverer, phoneDeal.NegotiationId, new(revision + 2), ct),
+    DealErrors.ParticipantUnavailable);
+phoneDeal.ReceiverParticipantStatusCode = "Active";
+DealConfirmationService.RequireActiveParticipants(phoneDeal);
+Check(true, "Approval restriction lifts after the phone participant is confirmed");
+
 // The proposer and already-agreed parties must validate revision before any idempotent success.
 await ExpectError(() => confirmations.ConfirmAsync(requester, dealId, new(ExpectedRevisionId: revision - 1), ct), DealErrors.TermsRevisionOutdated);
 await ExpectError(() => confirmations.ConfirmAsync(deliverer, dealId, new(ExpectedTermsRevision: 2), ct), DealErrors.TermsRevisionOutdated);
@@ -384,6 +427,7 @@ sealed class DealTestDbContext(DbContextOptions<AppDbContext> options) : AppDbCo
         base.OnModelCreating(modelBuilder);
         modelBuilder.Entity<CollaborativeDealDetails>().HasKey(x => x.NegotiationId);
         modelBuilder.Entity<DealParticipantDetails>().HasKey(x => new { x.NegotiationId, x.ParticipantId });
+        modelBuilder.Entity<DealPhoneParticipantDetails>().HasKey(x => x.PhoneParticipantId);
     }
 }
 sealed class CapturedDealSqlException : Exception;
