@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Mvc;
 using PassByBack.Authorization;
 using PassByBack.Models.DelivererOrders;
 using PassByBack.Services;
+using PassByBack.Services.Routing;
+using PassByBack.Services.Search;
 
 namespace PassByBack.Controllers;
 
@@ -13,11 +15,14 @@ namespace PassByBack.Controllers;
 public class DelivererOrderSearchController : ControllerBase
 {
     private readonly DelivererOrderService _service;
+    private readonly CompatibleOrderSearchService _compatibleSearch;
 
     public DelivererOrderSearchController(
-        DelivererOrderService service)
+        DelivererOrderService service,
+        CompatibleOrderSearchService compatibleSearch)
     {
         _service = service;
+        _compatibleSearch = compatibleSearch;
     }
 
     [HttpGet]
@@ -39,6 +44,13 @@ public class DelivererOrderSearchController : ControllerBase
         if (!long.TryParse(sub, out var userId))
         {
             return Unauthorized();
+        }
+
+        if (filters.RequesterOrderId is not null)
+        {
+            return await CompatibleSearchResult.RunAsync(this, async () =>
+                await _compatibleSearch.SearchDelivererOrdersAsync(
+                    userId, filters, page, pageSize, cancellationToken));
         }
 
         var result = await _service.SearchAsync(

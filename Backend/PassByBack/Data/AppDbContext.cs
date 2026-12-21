@@ -21,6 +21,8 @@ public class AppDbContext : DbContext
         => Set<DelivererIntent>();
     public DbSet<DelivererIntentDetails> DelivererIntentDetails
         => Set<DelivererIntentDetails>();
+    public DbSet<DeliveryRequesterIntentDetails> DeliveryRequesterIntentDetails
+        => Set<DeliveryRequesterIntentDetails>();
     public DbSet<CollaborativeDealDetails> CollaborativeDealDetails
         => Set<CollaborativeDealDetails>();
     public DbSet<DealParticipantDetails> DealParticipantDetails
