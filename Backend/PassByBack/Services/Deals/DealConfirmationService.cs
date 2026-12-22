@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using PassByBack.Data;
 using PassByBack.DTO.Deals;
 using PassByBack.Models.Views;
@@ -24,6 +25,7 @@ public sealed class DealConfirmationService(AppDbContext db, DealService deals, 
         if (HasConfirmed(deal, userId))
             return ToResponse(deal, true);
 
+        RequireActiveParticipants(deal);
         var pickupCode = codes.Generate();
         string deliveryCode;
         do { deliveryCode = codes.Generate(); } while (deliveryCode == pickupCode);
@@ -53,6 +55,14 @@ public sealed class DealConfirmationService(AppDbContext db, DealService deals, 
 
         var updated = await deals.FindContractingAsync(userId, dealId, cancellationToken);
         return ToResponse(updated, false);
+    }
+
+    internal static void RequireActiveParticipants(CollaborativeDealDetails deal)
+    {
+        if (deal.DealExecutionStatusCode == "Draft" &&
+            ((deal.SenderParticipantId.HasValue && deal.SenderParticipantStatusCode != "Active") ||
+             (deal.ReceiverParticipantId.HasValue && deal.ReceiverParticipantStatusCode != "Active")))
+            throw new DealException(DealErrors.ParticipantUnavailable);
     }
 
     internal static bool HasConfirmed(CollaborativeDealDetails deal, long userId) =>
@@ -88,15 +98,33 @@ public sealed class DealConfirmationService(AppDbContext db, DealService deals, 
             awaitingUserId, alreadyConfirmed);
     }
 
-    // Наявна процедура дозволяє отримати шифротекст виключно для перевірки кур'єром.
-    // Відновлення й видача коду учаснику потребують окремого узгодженого механізму.
-    public async Task EnsureCodesAvailableAsync(long userId, long dealId, CancellationToken cancellationToken)
+    // Відправник отримує код передачі, отримувач — код вручення. Процедура
+    // GetDealDeliverySecretForParticipant перевіряє учасника, стан угоди та невикористаний секрет;
+    // дубльована тут попередня перевірка лише відсікає очевидні випадки без звернення до БД.
+    public async Task<DealCodeResponse> GetCodeAsync(long userId, long dealId, CancellationToken cancellationToken)
     {
         var deal = await deals.GetRequiredAsync(userId, dealId, cancellationToken);
-        if (!deal.MyRoles.Contains(DealParticipantRoles.Sender) && !deal.MyRoles.Contains(DealParticipantRoles.Receiver))
-            throw new DealException(DealErrors.CodesNotAvailableToUser);
-        if (!deal.IsAgreed || !deal.IsActive)
+        var stage = deal.MyRoles.Contains(DealParticipantRoles.Sender) ? DeliveryStageService.Handover
+            : deal.MyRoles.Contains(DealParticipantRoles.Receiver) ? DeliveryStageService.Delivery
+            : throw new DealException(DealErrors.CodesNotAvailableToUser);
+
+        var expectedStatus = stage == DeliveryStageService.Handover ? "AwaitingHandover" : "InTransit";
+        if (!deal.IsAgreed || !deal.IsActive || deal.Status != expectedStatus)
             throw new DealException(DealErrors.CodesNotAvailable);
-        throw new DealException(DealErrors.CodeIssuanceUnavailable);
+
+        var encrypted = await DealService.RunAsync(() => db.ExecuteProcedureAsync(
+            "dbo.GetDealDeliverySecretForParticipant",
+            [BigIntParameter("@NegotiationId", dealId), BigIntParameter("@ActorUserId", userId),
+                VarCharParameter("@StageCode", stage, 16)],
+            reader => reader.GetFieldValue<byte[]>(reader.GetOrdinal("confirmationTokenEncrypted")), cancellationToken));
+
+        try
+        {
+            return new DealCodeResponse(dealId, stage, codes.Unprotect(encrypted));
+        }
+        catch (CryptographicException)
+        {
+            throw new DealException(DealErrors.CodesNotAvailable);
+        }
     }
 }

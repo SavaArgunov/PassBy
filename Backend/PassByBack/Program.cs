@@ -12,7 +12,10 @@ using PassByBack.Authorization;
 using PassByBack.Data;
 using PassByBack.Models.Entities;
 using PassByBack.Services;
+using PassByBack.Services.Chat;
 using PassByBack.Services.Deals;
+using PassByBack.Services.Routing;
+using PassByBack.Services.Search;
 using PassByBack.Services.Verification;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -37,6 +40,9 @@ builder.Services.AddSwaggerGen(options =>
     });
     options.OperationFilter<PassByBack.Controllers.StatisticsOperationFilter>();
     options.OperationFilter<PassByBack.Controllers.PublicProfileOperationFilter>();
+    options.OperationFilter<PassByBack.Controllers.TrustedConnectionOperationFilter>();
+    options.OperationFilter<PassByBack.Controllers.InteractionOperationFilter>();
+    options.OperationFilter<PassByBack.Controllers.PhoneInvitationOperationFilter>();
 });
 
 
@@ -84,13 +90,28 @@ builder.Services
 
 builder.Services.AddAuthorization();
 builder.Services.AddRoleAuthorization();
+builder.Services.AddRateLimiter(PhoneSearchRateLimit.Configure);
 
 builder.Services.AddScoped<AuthService>();
+builder.Services.AddScoped<AccountCredentialsService>();
 builder.Services.AddScoped<UserStatisticsService>();
 builder.Services.AddScoped<UserPublicProfileService>();
 builder.Services.AddScoped<UserReviewsService>();
+builder.Services.AddScoped<TrustedConnectionsService>();
+builder.Services.AddScoped<IInteractionService, InteractionService>();
 builder.Services.AddScoped<DelivererOrderService>();
+builder.Services.Configure<RoutingOptions>(builder.Configuration.GetSection(RoutingOptions.SectionName));
+builder.Services.AddHttpClient<IRouteProvider, OsrmRouteProvider>((services, client) =>
+{
+    var routing = services.GetRequiredService<Microsoft.Extensions.Options.IOptions<RoutingOptions>>().Value;
+    client.BaseAddress = new Uri(routing.BaseUrl.TrimEnd('/') + "/");
+    client.Timeout = TimeSpan.FromSeconds(routing.TimeoutSeconds);
+});
+builder.Services.AddScoped<RouteIncompatibilityCalculator>();
+builder.Services.AddScoped<CompatibleOrderSearchService>();
+builder.Services.AddScoped<ChatService>();
 builder.Services.AddScoped<DealService>();
+builder.Services.AddScoped<SimPaymentService>();
 builder.Services.AddScoped<DealConfirmationService>();
 builder.Services.AddScoped<DeliveryStageService>();
 builder.Services.AddScoped<DeliveryCompletionService>();
@@ -190,6 +211,7 @@ app.UseHttpsRedirection();
 app.UseCors("AllowAll");
 
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapControllers();

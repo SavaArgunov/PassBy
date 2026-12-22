@@ -1,5 +1,7 @@
 # Угоди PassBy — API Sprint 3–4
 
+**Тимчасове обмеження для демонстрації.** Створення `PhoneParticipant` і методи запрошення повертають 503 `invitation_service_unavailable`. Telegram webhook не підключений. Доступні учасники `DeliveryRequester` і `TrustedConnection`. Раніше створених телефонних учасників автоматично не видалено і призначення їх ID через умови угоди окремо не заблоковане.
+
 Контракт звірено зі знімком `PassBy_Audit_2026-12-15_21-39-10.json` від 15.12.2026. Читання актуальної Azure SQL під `passby_backend` було недоступне (timeout). Документ `../../../Docs/Deals.md` описує попередню модель листопада.
 
 ## Модель та доступ
@@ -24,10 +26,14 @@
 | PUT | `/api/deals/{dealId}/terms` | Нова редакція |
 | POST | `/api/deals/{dealId}/cancel` | Скасування до передачі посилки, якщо фінансовий стан дозволяє |
 | POST | `/api/deals/interactions/{interactionContextId}/participants` | Створити учасника доставки, 201, лише замовник |
+| POST | `/api/deals/{dealId}/participants/{participantId}/invitation` | Тимчасово недоступний, 503 для авторизованого замовника |
+| GET | `/api/deals/{dealId}/participants/{participantId}/invitation` | Тимчасово недоступний, 503 для авторизованого замовника |
 | GET | `/api/deals/{dealId}/confirmation` | Поточна редакція, погодження сторін |
 | POST | `/api/deals/{dealId}/confirmation` | Погодити конкретну редакцію |
+| GET | `/api/deals/{dealId}/participants` | Стан підтвердження участі відправника й отримувача |
+| GET | `/api/deals/phone-participants/{phoneParticipantId}` | Стан телефонного запрошення (лише замовник, який його створив) |
 | POST | `/api/deals/{dealId}/payment-method` | Вибрати свій платіжний метод (існуючий та активний) |
-| GET | `/api/deals/{dealId}/confirmation-codes` | Видача секретів поки недоступна, див. нижче |
+| GET | `/api/deals/{dealId}/confirmation-codes` | Код для QR учасника: відправник — код передачі, отримувач — код вручення |
 | GET | `/api/deals/{dealId}/stage` | Поточний факт фізичної доставки |
 | GET | `/api/deals/{dealId}/stage/history` | Факти передачі та вручення |
 | POST | `/api/deals/{dealId}/stage` | Кур'єр підтверджує передачу |
@@ -53,7 +59,7 @@
 
 - `{ "participantSourceCode": "DeliveryRequester" }`
 - `{ "participantSourceCode": "TrustedConnection", "trustedConnectionId": 42 }`
-- `{ "participantSourceCode": "PhoneParticipant", "phoneNumber": "<номер у форматі E.164>" }` (стан Pending; підтвердження номера потребує окремого OTP-механізму, якого в цьому backend ще немає).
+- `PhoneParticipant` тимчасово недоступний, створення повертає 503 після валідації запиту.
 
 Відповідь містить `participantId`, `participantSourceCode`, `participantStatusCode`, `requesterUserId`, `trustedConnectionId`, `phoneParticipantId`. Замовник використовує отримані ID у новій редакції. `senderUserId`/`receiverUserId` у запитах більше не підтримуються.
 
@@ -74,6 +80,30 @@
 ```
 
 У `PUT /terms` та `POST /confirmation` дозволено також старе поле `expectedTermsRevision` із поточним порядковим номером цієї угоди. Якщо обидва поля присутні, обидва мають відповідати поточній редакції. Після 409 `terms_revision_outdated` клієнт оновлює умови і просить користувача підтвердити їх повторно. Повторне погодження тієї самої редакції повертає `alreadyConfirmed: true`. Відсутність очікуваної редакції — 400 `revision_required`.
+
+### Підтвердження участі
+
+`GET /api/deals/{dealId}/participants` (доступний кур'єру, замовнику й активним відправнику/отримувачу угоди):
+
+```json
+{
+  "dealId": 5,
+  "sender":   { "participantId": 10, "roleCode": "Sender", "sourceCode": "DeliveryRequester", "statusCode": "Active",
+                "isConfirmed": true, "isDeliveryRequester": true, "userId": 44, "phoneParticipantId": null,
+                "trustedConnectionId": null, "firstName": "Олена", "lastName": "Іваненко", "phoneNumber": null },
+  "receiver": { "participantId": 11, "roleCode": "Receiver", "sourceCode": "PhoneParticipant", "statusCode": "Pending",
+                "isConfirmed": false, "isDeliveryRequester": false, "userId": null, "phoneParticipantId": 9,
+                "trustedConnectionId": null, "firstName": null, "lastName": null, "phoneNumber": "+380*******67" },
+  "areAllConfirmed": false,
+  "unconfirmedRoles": ["Receiver"]
+}
+```
+
+`statusCode`: `Pending` — очікується підтвердження, `Active` — підтверджено, `Rejected` — відхилено. Повний номер телефону бачить лише замовник, іншим сторонам він маскується. `sender`/`receiver` — `null`, якщо учасника ще не призначено.
+
+`GET /api/deals/phone-participants/{phoneParticipantId}` повертає `statusCode`, `isConfirmed`, номер, ім'я та час створення/підтвердження/скасування; чужий або відсутній запис — 404 `phone_participant_not_found`.
+
+**Обмеження погодження.** `POST /confirmation` повертає 400 `participant_unavailable`, поки призначений відправник або отримувач не в стані `Active` (зокрема запрошений за телефоном і ще не підтвердив участь). Остаточну перевірку виконує також `AcceptCollaborativeDeal`.
 
 ## Виконання та оплата
 
@@ -101,15 +131,26 @@ Backend викликає `GetDealDeliverySecretForVerification`, порівню�
 
 `GET /stage/history` містить максимум два факти (Handover і Delivery), із `sequence`, `previousStage`, `stage`, `changedAtUtc`, `changedByUserId`. Старі `changeId`, `problemReason`, `PickedUp`, `InProgress`, `Problem`, `Delivered` видалено відповідно до рішення Sprint 3–4. `GET /completion` і `POST /completion` повертають `dealId`, `dealStatus`, `isCompleted` (фізичне вручення), `completedAtUtc`, `confirmedByUserId`, `wasRecorded` (null для GET). Окремого підтвердження замовником немає. Повтор кур'єра після вже записаного факту повертає `wasRecorded: false` без запису.
 
-### Видача секретів — відкрите рішення
+### Видача кодів для QR
 
-Стара документація й код передбачали показ коду або QR відправнику й отримувачу. Мобільний README описує демонстраційний код вручення; фактичного виклику `/api/deals` у мобільному і вебклієнті на цій гілці немає. Sprint 3–4 підтверджує сценарій сканування QR, але не надає процедури видачі секретів.
+`GET /api/deals/{dealId}/confirmation-codes` (Bearer JWT) повертає код, який учасник показує для сканування курʼєром:
 
-Backend генерує дві різні випадкові комбінації при прийнятті редакції, шифрує AES-256-GCM (налаштування `Deals:ConfirmationCodeKey`) і передає у `AcceptCollaborativeDeal`. БД атомарно створює два записи DeliverySecret і посилання на них у погодженій угоді. При передачі/врученні БД встановлює час і виконавця відповідного підтвердження. Ключ потрібен для перевірки раніше створених кодів.
+- відправник (`Sender`) отримує код передачі: `stage: "Handover"`, доступний в статусі `AwaitingHandover`;
+- отримувач (`Receiver`) отримує код вручення: `stage: "Delivery"`, доступний в статусі `InTransit`.
 
-`passby_backend` має DENY SELECT на DeliverySecret. Єдина спеціалізована процедура отримання шифротексту `GetDealDeliverySecretForVerification` допускає активного кур'єра у відповідному стані, після авторизації. Вона не дозволяє відправнику чи отримувачу одержати свій код. Публічний GET `/confirmation-codes` для уповноважених зареєстрованих учасників зараз явно повертає 409 `code_issuance_unavailable`; секрети не розкриваються. Для інших користувачів діють 403/404. Потрібно узгодити один з варіантів:
+Відповідь 200:
 
-1. Окрема процедура видачі потрібного шифротексту за активним учасником/етапом, з EXECUTE для backend. Backend перевіряє авторизацію, розшифровує і показує потрібний QR лише цільовому учаснику у спеціальному інтерфейсі. Для телефонних учасників потрібна перевірена телефонна сесія/OTP. Змінюються БД, backend і мобільний клієнт.
-2. Цільова доставка коду після успішного погодження (наприклад, через підтверджений зовнішній канал). Потрібен сервіс відправлення та захищений механізм повторної доставки/відновлення після збою, зазвичай з вузько авторизованою процедурою читання або атомарним захищеним outbox. Поточна БД не надає повторної видачі. Зміни каналу/БД потребують узгодження.
+```json
+{ "dealId": 5, "stage": "Handover", "code": "ABCD2345" }
+```
 
-До визначення механізму повний сценарій доставки з новими угодами неможливо завершити лише через цей API.
+Код отримується процедурою `dbo.GetDealDeliverySecretForParticipant` (скрипт `Database/PassBy_DeliverySecretIssuance_2026_12_19.sql`, скрипт 41) і розшифровується backend ключем `Deals:ConfirmationCodeKey`. Процедура перевіряє активного учасника, `Mutual`-взаємодію, актуальну угоду, успішну авторизацію оплати, відсутність несумісностей та невикористаний секрет. Код повертається при кожному GET, поки секрет не підтверджено; після підтвердження курʼєром повторний запит дає 409.
+
+Помилки:
+- 403 `codes_not_available_to_user` — користувач не є відправником або отримувачем угоди;
+- 409 `codes_not_available` — неправильний статус угоди, секрет уже використано, або процедура не віддала секрет (зокрема, скрипт 41 ще не застосовано в БД);
+- 404 `deal_not_found` — угоди не видно поточному користувачу.
+
+Курʼєр код не отримує: він лише вводить код отримувача або відправника в `POST /stage` і `POST /completion`, а сам код йому не повертається.
+
+**Відкрите питання.** Телефонні учасники без облікового запису код не отримують: для них потрібна перевірена телефонна сесія (OTP), якої в backend ще немає (SCRUM-263, SCRUM-264).

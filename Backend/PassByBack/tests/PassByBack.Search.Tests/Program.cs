@@ -41,6 +41,10 @@ builder.Services.AddControllers().AddApplicationPart(typeof(DelivererOrderSearch
 builder.Services.AddSwaggerGen(options => options.OperationFilter<StatisticsOperationFilter>());
 builder.Services.AddScoped<AppDbContext>(_ => new SearchTestDbContext(dbOptions));
 builder.Services.AddScoped<DelivererOrderService>();
+builder.Services.AddOptions<PassByBack.Services.Routing.RoutingOptions>();
+builder.Services.AddSingleton<PassByBack.Services.Routing.IRouteProvider, UnusedRouteProvider>();
+builder.Services.AddScoped<PassByBack.Services.Routing.RouteIncompatibilityCalculator>();
+builder.Services.AddScoped<PassByBack.Services.Search.CompatibleOrderSearchService>();
 builder.Services.AddScoped<UserStatisticsService>();
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
 {
@@ -301,9 +305,11 @@ using (var swaggerScope = app.Services.CreateScope())
         .GetSwagger("v1");
     var operation = swagger.Paths["/api/deliverer/orders/search"]
         .Operations[Microsoft.OpenApi.Models.OperationType.Get];
-    Check(operation.Parameters.Count == 11, "Swagger search parameter count");
+    Check(operation.Parameters.Count == 20, "Swagger search parameter count");
     foreach (var name in new[] { "page", "pageSize", "departureFrom", "departureTo",
-        "weight", "length", "depth", "height", "minReward", "maxReward", "sortBy" })
+        "weight", "length", "depth", "height", "minReward", "maxReward", "sortBy",
+        "requesterOrderId", "useWeight", "useLength", "useDepth", "useHeight", "usePrice", "useRoute",
+        "maxExtraDistanceMeters", "maxExtraTimeMinutes" })
         Check(operation.Parameters.Any(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase) &&
             !p.Required && p.In == Microsoft.OpenApi.Models.ParameterLocation.Query),
             "Swagger optional query parameter: " + name);
@@ -551,6 +557,18 @@ sealed class SearchTestRoleStore : IRoleStore
     }
 
     public Task<bool> AddRoleAsync(long userId, string roleName, CancellationToken ct = default)
+        => throw new NotSupportedException();
+}
+
+sealed class UnusedRouteProvider : PassByBack.Services.Routing.IRouteProvider
+{
+    public Task<PassByBack.Services.Routing.RouteResult?> GetRouteAsync(
+        IReadOnlyList<PassByBack.Services.Routing.GeoPoint> waypoints, CancellationToken ct)
+        => throw new NotSupportedException();
+
+    public Task<PassByBack.Services.Routing.RouteMatrix> GetMatrixAsync(
+        IReadOnlyList<PassByBack.Services.Routing.GeoPoint> sources,
+        IReadOnlyList<PassByBack.Services.Routing.GeoPoint> destinations, CancellationToken ct)
         => throw new NotSupportedException();
 }
 

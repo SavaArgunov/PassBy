@@ -60,9 +60,22 @@ public sealed class DealsController(DealService deals, DealConfirmationService c
 
     /// <summary>Створення учасника доставки замовником для використання в редакції умов.</summary>
     [HttpPost("interactions/{interactionContextId:long:min(1)}/participants")]
+    [ProducesResponseType(typeof(CreateDealParticipantResponse), 201)]
+    [ProducesResponseType(400), ProducesResponseType(403), ProducesResponseType(404), ProducesResponseType(409), ProducesResponseType(503)]
     public async Task<ActionResult<CreateDealParticipantResponse>> CreateParticipant(long interactionContextId,
         CreateDealParticipantRequest request, CancellationToken cancellationToken) =>
         StatusCode(201, await deals.CreateParticipantAsync(UserId, interactionContextId, request, cancellationToken));
+
+    /// <summary>Стан підтвердження участі відправника й отримувача угоди.</summary>
+    [HttpGet("{dealId:long:min(1)}/participants")]
+    public Task<DealParticipantsResponse> GetParticipants(long dealId, CancellationToken cancellationToken) =>
+        deals.GetParticipantsAsync(UserId, dealId, cancellationToken);
+
+    /// <summary>Стан підтвердження телефонного запрошення замовника.</summary>
+    [HttpGet("phone-participants/{phoneParticipantId:long:min(1)}")]
+    public Task<PhoneParticipantStatusResponse> GetPhoneParticipant(long phoneParticipantId,
+        CancellationToken cancellationToken) =>
+        deals.GetPhoneParticipantAsync(UserId, phoneParticipantId, cancellationToken);
 
     [HttpPost("{dealId:long:min(1)}/payment-method")]
     public Task<DealResponse> SelectPaymentMethod(long dealId, SelectDealPaymentMethodRequest request,
@@ -73,16 +86,19 @@ public sealed class DealsController(DealService deals, DealConfirmationService c
         confirmations.GetAsync(UserId, dealId, cancellationToken);
 
     [HttpPost("{dealId:long:min(1)}/confirmation")]
+    [ProducesResponseType(typeof(DealConfirmationResponse), 200)]
+    [ProducesResponseType(400), ProducesResponseType(403), ProducesResponseType(404), ProducesResponseType(409)]
     public Task<DealConfirmationResponse> Confirm(long dealId, ConfirmDealRequest request, CancellationToken cancellationToken) =>
         confirmations.ConfirmAsync(UserId, dealId, request, cancellationToken);
 
-    /// <summary>Видача кодів потребує окремого узгодженого механізму авторизації та доступу в БД.</summary>
+    /// <summary>Код для QR учасника: відправник отримує код передачі, отримувач — код вручення.</summary>
     [HttpGet("{dealId:long:min(1)}/confirmation-codes")]
+    [ProducesResponseType(typeof(DealCodeResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public Task GetConfirmationCodes(long dealId, CancellationToken cancellationToken) =>
-        confirmations.EnsureCodesAvailableAsync(UserId, dealId, cancellationToken);
+    public Task<DealCodeResponse> GetConfirmationCodes(long dealId, CancellationToken cancellationToken) =>
+        confirmations.GetCodeAsync(UserId, dealId, cancellationToken);
 
     [HttpGet("{dealId:long:min(1)}/stage")]
     public async Task<DeliveryStageResponse> GetStage(long dealId, CancellationToken cancellationToken)

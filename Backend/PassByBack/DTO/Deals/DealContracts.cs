@@ -130,6 +130,9 @@ public static class DealConfirmationStatuses
 
 public sealed record PartyConfirmation(long UserId, bool Confirmed, DateTime? ConfirmedAtUtc);
 
+/// <summary>Код, який учасник показує (QR) на етапі: Handover для відправника, Delivery для отримувача.</summary>
+public sealed record DealCodeResponse(long DealId, string Stage, string Code);
+
 public sealed record DealConfirmationResponse(
     long DealId,
     string? ConfirmationStatus,
@@ -147,7 +150,23 @@ public sealed record DealConfirmationResponse(
 public sealed record CreateDealParticipantRequest(
     [Required, StringLength(64)] string ParticipantSourceCode,
     [Range(typeof(long), "1", "9223372036854775807")] long? TrustedConnectionId = null,
-    [StringLength(16)] string? PhoneNumber = null);
+    [StringLength(16), RegularExpression(@"\A\+[1-9][0-9]{1,14}\z")] string? PhoneNumber = null) : IValidatableObject
+{
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (ParticipantSourceCode == "PhoneParticipant" &&
+            (string.IsNullOrEmpty(PhoneNumber) || TrustedConnectionId.HasValue))
+            yield return new ValidationResult("PhoneParticipant requires only an E.164 phone number.");
+    }
+}
+
+public sealed record PhoneInvitationStatus(long DealId, long ParticipantId, string Role,
+    string ParticipantStatusCode, string LinkStatus, DateTime? ExpiresAtUtc);
+
+public sealed record PhoneInvitationLink(string InvitationUrl, DateTime ExpiresAtUtc)
+{
+    public override string ToString() => nameof(PhoneInvitationLink);
+}
 
 public sealed record CreateDealParticipantResponse(
     long ParticipantId,
@@ -195,3 +214,36 @@ public sealed record DeliveryCompletionResponse(
     DateTime? CompletedAtUtc,
     long? ConfirmedByUserId,
     bool? WasRecorded = null);
+
+/// <summary>Стан участі відправника або отримувача. Номер телефону видається повністю лише замовнику.</summary>
+public sealed record DealParticipantStateResponse(
+    long ParticipantId,
+    string? RoleCode,
+    string? SourceCode,
+    string? StatusCode,
+    bool IsConfirmed,
+    bool IsDeliveryRequester,
+    long? UserId,
+    long? PhoneParticipantId,
+    long? TrustedConnectionId,
+    string? FirstName,
+    string? LastName,
+    string? PhoneNumber);
+
+public sealed record DealParticipantsResponse(
+    long DealId,
+    DealParticipantStateResponse? Sender,
+    DealParticipantStateResponse? Receiver,
+    bool AreAllConfirmed,
+    IReadOnlyList<string> UnconfirmedRoles);
+
+public sealed record PhoneParticipantStatusResponse(
+    long PhoneParticipantId,
+    string StatusCode,
+    bool IsConfirmed,
+    string PhoneNumber,
+    string? FirstName,
+    string? LastName,
+    DateTime CreatedAtUtc,
+    DateTime? ConfirmedAtUtc,
+    DateTime? CancelledAtUtc);

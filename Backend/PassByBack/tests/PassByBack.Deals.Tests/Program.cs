@@ -96,6 +96,49 @@ Check((await deals.GetAllAsync(deliverer, true, ct)).Count == 2, "List includes 
 Check((await deals.GetAsync(deliverer, incomplete.NegotiationId, ct))!.Terms.SenderParticipantId is null,
     "Left join retains partial negotiation");
 
+// Participant confirmation state API and the approval restriction.
+var participants = await deals.GetParticipantsAsync(deliverer, dealId, ct);
+Check(participants is { AreAllConfirmed: true } && participants.Sender!.UserId == requester &&
+      participants.Receiver!.UserId == recipient && participants.UnconfirmedRoles.Count == 0, "Confirmed participants state");
+var phoneDeal = new CollaborativeDealDetails
+{
+    NegotiationId = dealId + 2, InteractionContextId = 32, DelivererIntentId = 33, DeliveryRequesterIntentId = 34,
+    AuthorDelivererUserId = deliverer, AuthorDeliveryRequesterUserId = requester, CreatedAtUtc = now,
+    Currency = "UAH", DealExecutionStatusCode = "Draft", IsActive = true, TermsRevision = 1,
+    LatestRevisionId = revision + 2, LastProposedByUserId = requester, DeliveryRequesterAccepted = true,
+    SenderParticipantId = 70, ReceiverParticipantId = 71, SenderParticipantStatusCode = "Active",
+    ReceiverParticipantStatusCode = "Pending"
+};
+db.CollaborativeDealDetails.Add(phoneDeal);
+db.DealParticipantDetails.AddRange(
+    new DealParticipantDetails { NegotiationId = phoneDeal.NegotiationId, ParticipantId = 70, UserId = requester,
+        ParticipantRoleCode = "Sender", ParticipantStatusCode = "Active", ParticipantSourceCode = "DeliveryRequester",
+        IsDeliveryRequester = true },
+    new DealParticipantDetails { NegotiationId = phoneDeal.NegotiationId, ParticipantId = 71,
+        ParticipantRoleCode = "Receiver", ParticipantStatusCode = "Pending", ParticipantSourceCode = "PhoneParticipant",
+        PhoneParticipantId = 9, PhoneNumber = "+380991234567" });
+db.DealPhoneParticipantDetails.Add(new DealPhoneParticipantDetails
+{
+    PhoneParticipantId = 9, PhoneNumber = "+380991234567", CreatedAtUtc = now, RequestedByUserId = requester,
+    ParticipantStatusCode = "Pending"
+});
+await db.SaveChangesAsync();
+var pending = await deals.GetParticipantsAsync(requester, phoneDeal.NegotiationId, ct);
+Check(!pending.AreAllConfirmed && pending.UnconfirmedRoles.SequenceEqual(["Receiver"]) &&
+      pending.Receiver!.StatusCode == "Pending" && !pending.Receiver.IsConfirmed, "Pending phone participant state");
+Check(pending.Receiver!.PhoneNumber == "+380991234567", "Requester sees the full invited phone number");
+Check((await deals.GetParticipantsAsync(deliverer, phoneDeal.NegotiationId, ct)).Receiver!.PhoneNumber == "+380*******67",
+    "Courier sees a masked phone number");
+await ExpectError(() => deals.GetParticipantsAsync(100, phoneDeal.NegotiationId, ct), DealErrors.DealNotFound);
+Check((await deals.GetPhoneParticipantAsync(requester, 9, ct)) is { StatusCode: "Pending", IsConfirmed: false },
+    "Phone participant status for its inviter");
+await ExpectError(() => deals.GetPhoneParticipantAsync(deliverer, 9, ct), DealErrors.PhoneParticipantNotFound);
+await ExpectError(() => confirmations.ConfirmAsync(deliverer, phoneDeal.NegotiationId, new(revision + 2), ct),
+    DealErrors.ParticipantUnavailable);
+phoneDeal.ReceiverParticipantStatusCode = "Active";
+DealConfirmationService.RequireActiveParticipants(phoneDeal);
+Check(true, "Approval restriction lifts after the phone participant is confirmed");
+
 // The proposer and already-agreed parties must validate revision before any idempotent success.
 await ExpectError(() => confirmations.ConfirmAsync(requester, dealId, new(ExpectedRevisionId: revision - 1), ct), DealErrors.TermsRevisionOutdated);
 await ExpectError(() => confirmations.ConfirmAsync(deliverer, dealId, new(ExpectedTermsRevision: 2), ct), DealErrors.TermsRevisionOutdated);
@@ -112,6 +155,19 @@ var confirmation = await confirmations.GetAsync(requester, dealId, ct);
 Check(confirmation.DeliveryRequester.ConfirmedAtUtc == now && confirmation.AwaitingUserId == deliverer,
     "Proposal timestamp from current view");
 
+deal.ReceiverParticipantStatusCode = "Pending";
+deal.AreDeliveryParticipantsActive = false;
+await db.SaveChangesAsync();
+await ExpectError(() => confirmations.ConfirmAsync(deliverer, dealId, new(revision), ct), DealErrors.ParticipantUnavailable);
+deal.ReceiverParticipantStatusCode = "Active";
+deal.SenderParticipantStatusCode = "Rejected";
+await db.SaveChangesAsync();
+await ExpectError(() => confirmations.ConfirmAsync(deliverer, dealId, new(revision), ct), DealErrors.ParticipantUnavailable);
+deal.SenderParticipantStatusCode = "Active";
+deal.AreDeliveryParticipantsActive = true;
+DealConfirmationService.RequireActiveParticipants(deal);
+Check(DealErrors.FromSqlNumber(59971) == DealErrors.ParticipantUnavailable, "Assignment reuse is a safe client error");
+
 // Actual immutable confirmation facts, no invented journal or separate requester confirmation.
 deal.IsAgreed = true; deal.DelivererAccepted = true; deal.AgreedAtUtc = now.AddMinutes(1);
 deal.DealExecutionStatusCode = "AwaitingPaymentMethodSelection";
@@ -119,8 +175,8 @@ await db.SaveChangesAsync();
 await ExpectError(() => confirmations.ConfirmAsync(deliverer, dealId, new(revision - 1), ct), DealErrors.TermsRevisionOutdated);
 Check((await confirmations.ConfirmAsync(deliverer, dealId, new(revision), ct)).AlreadyConfirmed == true,
     "Agreed revision is idempotent");
-await ExpectError(() => confirmations.EnsureCodesAvailableAsync(recipient, dealId, ct), DealErrors.CodeIssuanceUnavailable);
-await ExpectError(() => confirmations.EnsureCodesAvailableAsync(deliverer, dealId, ct), DealErrors.CodesNotAvailableToUser);
+await ExpectError(() => confirmations.GetCodeAsync(recipient, dealId, ct), DealErrors.CodesNotAvailable);
+await ExpectError(() => confirmations.GetCodeAsync(deliverer, dealId, ct), DealErrors.CodesNotAvailableToUser);
 await ExpectError(() => stages.ChangeAsync(requester, dealId, "Handover", null, ct), DealErrors.DelivererOnly);
 await ExpectError(() => stages.ChangeAsync(deliverer, dealId, "Problem", null, ct), DealErrors.InvalidStage);
 await ExpectError(() => completions.ConfirmAsync(recipient, dealId, null, ct), DealErrors.DelivererOnly);
@@ -142,7 +198,12 @@ Check(DealErrors.FromSqlNumber(52123) == DealErrors.TermsUnchanged, "SQL unchang
 Check(DealErrors.FromSqlNumber(52112) == DealErrors.FieldNotEditable, "SQL field authorization");
 Check(DealErrors.FromSqlNumber(52205) == DealErrors.IncompleteTerms, "SQL incomplete terms");
 Check(DealErrors.FromSqlNumber(52919) == DealErrors.RequesterNotParty, "SQL participant invariant");
-Check(DealErrors.FromSqlNumber(52304) == DealErrors.CodesNotAvailable && DealErrors.FromSqlNumber(52312) == DealErrors.CodesNotAvailable,
+foreach (var code in new[] { 52909, 52910, 52125, 52209, 52210 })
+    Check(DealErrors.FromSqlNumber(code) == DealErrors.ParticipantUnavailable, $"Participant availability SQL error {code}");
+Check(DealErrors.FromSqlNumber(52121) == DealErrors.DealNotDraft, "SQL rejects revision outside draft");
+Check(DealErrors.FromSqlNumber(52906) == DealErrors.RequesterOnly, "SQL restricts participant selection to requester");
+Check(DealErrors.FromSqlNumber(52304) == DealErrors.CodesNotAvailable && DealErrors.FromSqlNumber(52312) == DealErrors.CodesNotAvailable
+    && DealErrors.FromSqlNumber(59966) == DealErrors.CodesNotAvailable,
     "SQL missing/changed secret");
 Check(DealErrors.FromSqlNumber(52511) == DealErrors.AuthorizationCancellationRequired, "SQL cancellation payment state");
 Check(DealErrors.FromSqlNumber(99999) is null, "Unrecognized SQL error is not disguised");
@@ -169,6 +230,22 @@ try
         !json.RootElement.TryGetProperty("Receiver", out _), "SQL change codes, exact price and partial proposal");
 }
 finally { CultureInfo.CurrentCulture = previousCulture; }
+foreach (var (sender, receiver) in new[] { (307L, 308L), (308L, 307L) })
+{
+    using var changes = JsonDocument.Parse(DealService.BuildChanges(new UpdateDealTermsRequest
+    {
+        SenderParticipantId = sender, ReceiverParticipantId = receiver
+    }));
+    Check(changes.RootElement.GetProperty("Sender").GetInt64() == sender &&
+          changes.RootElement.GetProperty("Receiver").GetInt64() == receiver,
+          "Both participant assignments are passed unchanged to the procedure");
+}
+await ExpectError(() => deals.UpdateTermsAsync(recipient, dealId,
+    new UpdateDealTermsRequest { ExpectedRevisionId = revision, SenderParticipantId = 50, ReceiverParticipantId = 60 }, ct),
+    DealErrors.NotContractingParty);
+await ExpectError(() => deals.UpdateTermsAsync(100, dealId,
+    new UpdateDealTermsRequest { ExpectedRevisionId = revision, SenderParticipantId = 50, ReceiverParticipantId = 60 }, ct),
+    DealErrors.DealNotFound);
 var protectedCode = codes.Protect(codes.Generate());
 Check(codes.Matches(protectedCode, codes.Unprotect(protectedCode)), "Generated code can be verified");
 Check(!codes.Matches(protectedCode, null), "Missing code cannot match");
@@ -192,6 +269,26 @@ try { await new DealService(sqlDb).CreateAsync(requester,
 catch (CapturedDealSqlException) { }
 Check(capture.Sql!.Contains("dbo.vInteractionParticipant") && capture.Sql.Contains("participantStatusCode") &&
       capture.Parameters.Contains(requester) && capture.Parameters.Contains(12L), "Creation authorization before procedure");
+try { await PaymentMethodsController.Query(sqlDb, requester).ToListAsync(ct); }
+catch (CapturedDealSqlException) { }
+Check(capture.Sql!.Contains("dbo.vUserPaymentMethodDetails") && capture.Sql.Contains("isActive = 1") &&
+      capture.Sql.Contains("userId = @") && capture.Parameters.Contains(requester), "Payment methods filtered by JWT user and active state in SQL");
+Check(!capture.Sql.Contains("recToken") && !capture.Sql.Contains("rec2Token"), "Payment method query excludes provider tokens");
+Check(PaymentMethodsController.Mask("1234567890123456") == "**** 3456" &&
+      PaymentMethodsController.Mask("invalid") == "****", "Card number output is safely masked");
+await ExpectError(() => deals.SelectPaymentMethodAsync(recipient, dealId, 42, ct), DealErrors.NotContractingParty);
+await ExpectError(() => deals.SelectPaymentMethodAsync(100, dealId, 42, ct), DealErrors.DealNotFound);
+Check(DealErrors.FromSqlNumber(52408) == DealErrors.InvalidPaymentMethod &&
+      DealErrors.FromSqlNumber(52310) == DealErrors.InvalidTransition, "Procedure errors map to safe payment and handover errors");
+try { await DealPaymentStatusController.Query(sqlDb, dealId).ToListAsync(ct); }
+catch (CapturedDealSqlException) { }
+Check(capture.Sql!.Contains("dbo.vDealPaymentState") && capture.Sql.Contains("negotiationId = @") &&
+      capture.Parameters.Contains(dealId), "Payment status is parameterized and scoped to the deal");
+Check(capture.Sql.Contains("lastAttemptStatusCode") && capture.Sql.Contains("isPaymentOutcomeUncertain") &&
+      capture.Sql.Contains("isSettlementSucceeded") && capture.Sql.Contains("isCourierPayoutSucceeded"),
+      "Payment status includes failed or uncertain outcomes and both required operations");
+Check(!capture.Sql.Contains("recToken") && !capture.Sql.Contains("wfpAuthCode") &&
+      !capture.Sql.Contains("maskedCardNumber"), "Payment status excludes payment credentials");
 
 // HTTP regression against the same seeded views, with the production account JWT events.
 var key = new SymmetricSecurityKey(RandomNumberGenerator.GetBytes(32));
@@ -203,9 +300,12 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 builder.Logging.ClearProviders();
 builder.WebHost.UseUrls("http://127.0.0.1:0");
 builder.Services.AddControllers().AddApplicationPart(typeof(DealsController).Assembly);
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen(o => o.OperationFilter<PhoneInvitationOperationFilter>());
 builder.Services.AddScoped<AppDbContext>(_ => new DealTestDbContext(options));
 builder.Services.AddSingleton(codes);
 builder.Services.AddScoped<DealService>();
+builder.Services.AddScoped<SimPaymentService>();
 builder.Services.AddScoped<DealConfirmationService>();
 builder.Services.AddScoped<DeliveryStageService>();
 builder.Services.AddScoped<DeliveryCompletionService>();
@@ -220,8 +320,9 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
     };
 });
 builder.Services.AddRoleAuthorization();
-builder.Services.AddSingleton<IRoleStore, DealTestRoleStore>();
+builder.Services.AddSingleton<IRoleStore>(new DealTestRoleStore(requester));
 await using var app = builder.Build();
+app.UseSwagger();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
@@ -249,8 +350,31 @@ async Task CheckHttp(HttpResponseMessage result, HttpStatusCode status, string? 
         }
     }
 }
+var invitationPath = $"/api/deals/{dealId}/participants/60/invitation";
+const string webhookPath = "/api/telegram/invitations";
+using (var swagger = await client.GetFromJsonAsync<JsonDocument>("/swagger/v1/swagger.json"))
+{
+    var paths = swagger!.RootElement.GetProperty("paths");
+    var invitation = paths.GetProperty("/api/deals/{dealId}/participants/{participantId}/invitation");
+    Check(invitation.GetProperty("post").GetProperty("responses").TryGetProperty("429", out _) &&
+        invitation.GetProperty("get").TryGetProperty("security", out _) && !paths.TryGetProperty(webhookPath, out _),
+        "Swagger documents issuer, rate limit and status, hides webhook");
+}
+await CheckHttp(await client.GetAsync(invitationPath), HttpStatusCode.Unauthorized);
+await CheckHttp(await client.PostAsync(invitationPath, null), HttpStatusCode.Unauthorized);
+await CheckHttp(await client.PostAsJsonAsync(webhookPath, new { }), HttpStatusCode.NotFound);
 await CheckHttp(await client.GetAsync($"/api/deals/{dealId}"), HttpStatusCode.Unauthorized);
+await CheckHttp(await client.GetAsync("/api/users/me/payment-methods"), HttpStatusCode.Unauthorized);
+await CheckHttp(await client.GetAsync($"/api/deals/{dealId}/payment"), HttpStatusCode.Unauthorized);
+await CheckHttp(await client.PostAsync($"/api/deals/{dealId}/sim-payment/Authorization", null), HttpStatusCode.Unauthorized);
 Authenticate(deliverer);
+await CheckHttp(await client.GetAsync(invitationPath), HttpStatusCode.Forbidden);
+await CheckHttp(await client.PostAsync(invitationPath, null), HttpStatusCode.Forbidden);
+await CheckHttp(await client.PostAsJsonAsync("/api/deals/interactions/12/participants",
+    new { participantSourceCode = "PhoneParticipant", phoneNumber = "invalid" }), HttpStatusCode.BadRequest);
+await CheckHttp(await client.PostAsJsonAsync("/api/deals/interactions/12/participants",
+    new { participantSourceCode = "PhoneParticipant" }), HttpStatusCode.BadRequest);
+await CheckHttp(await client.PostAsync($"/api/deals/{dealId}/sim-payment/Authorization", null), HttpStatusCode.ServiceUnavailable, "sim_payment_disabled");
 await CheckHttp(await client.PostAsJsonAsync($"/api/deals/{dealId}/confirmation", new { expectedRevisionId = revision - 1 }),
     HttpStatusCode.Conflict, "terms_revision_outdated");
 await CheckHttp(await client.PutAsJsonAsync($"/api/deals/{dealId}/terms", new { expectedTermsRevision = 2, finalPriceWithoutCommission = 100 }),
@@ -267,10 +391,32 @@ using (var result = await client.GetAsync($"/api/deals/{incomplete.NegotiationId
         json.RootElement.GetProperty("latestRevisionId").GetInt64() == revision + 1, "HTTP preserves null and revision ID");
 }
 Authenticate(recipient);
-await CheckHttp(await client.GetAsync($"/api/deals/{dealId}/confirmation-codes"), HttpStatusCode.Conflict, "code_issuance_unavailable");
+
+await CheckHttp(await client.PutAsJsonAsync($"/api/deals/{dealId}/terms", new { expectedRevisionId = revision, senderParticipantId = 50, receiverParticipantId = 60 }),
+    HttpStatusCode.Forbidden, "not_contracting_party");
+await CheckHttp(await client.GetAsync($"/api/deals/{dealId}/payment"), HttpStatusCode.Forbidden, "not_contracting_party");
+await CheckHttp(await client.GetAsync($"/api/deals/{dealId}/confirmation-codes"), HttpStatusCode.Conflict, "codes_not_available");
 await CheckHttp(await client.PostAsJsonAsync($"/api/deals/{dealId}/completion", new { }), HttpStatusCode.Forbidden, "deliverer_only");
 Authenticate(100);
+await CheckHttp(await client.PutAsJsonAsync($"/api/deals/{dealId}/terms", new { expectedRevisionId = revision, senderParticipantId = 50, receiverParticipantId = 60 }),
+    HttpStatusCode.NotFound, "deal_not_found");
+await CheckHttp(await client.GetAsync($"/api/deals/{dealId}/payment"), HttpStatusCode.NotFound, "deal_not_found");
 await CheckHttp(await client.GetAsync($"/api/deals/{dealId}"), HttpStatusCode.NotFound, "deal_not_found");
+Authenticate(requester);
+await CheckHttp(await client.PostAsync(invitationPath, null), HttpStatusCode.ServiceUnavailable,
+    "invitation_service_unavailable");
+await CheckHttp(await client.GetAsync(invitationPath), HttpStatusCode.ServiceUnavailable,
+    "invitation_service_unavailable");
+await CheckHttp(await client.PostAsJsonAsync("/api/deals/interactions/12/participants",
+    new { participantSourceCode = "phoneparticipant", phoneNumber = "+123" }),
+    HttpStatusCode.ServiceUnavailable, "invitation_service_unavailable");
+incomplete.SenderParticipantId = 70;
+incomplete.SenderParticipantStatusCode = "Pending";
+await db.SaveChangesAsync();
+await CheckHttp(await client.PostAsJsonAsync($"/api/deals/{incomplete.NegotiationId}/confirmation",
+    new { expectedRevisionId = revision + 1 }), HttpStatusCode.BadRequest, "participant_unavailable");
+Check((await confirmations.GetAsync(requester, incomplete.NegotiationId, ct)).IsAgreed == false,
+    "HTTP refusal did not agree the draft");
 await app.StopAsync();
 Console.WriteLine($"PASS: {checks} deal assertions");
 
@@ -281,6 +427,7 @@ sealed class DealTestDbContext(DbContextOptions<AppDbContext> options) : AppDbCo
         base.OnModelCreating(modelBuilder);
         modelBuilder.Entity<CollaborativeDealDetails>().HasKey(x => x.NegotiationId);
         modelBuilder.Entity<DealParticipantDetails>().HasKey(x => new { x.NegotiationId, x.ParticipantId });
+        modelBuilder.Entity<DealPhoneParticipantDetails>().HasKey(x => x.PhoneParticipantId);
     }
 }
 sealed class CapturedDealSqlException : Exception;
@@ -302,10 +449,11 @@ sealed class DealSqlCapture : DbCommandInterceptor
         throw new CapturedDealSqlException();
     }
 }
-sealed class DealTestRoleStore : IRoleStore
+sealed class DealTestRoleStore(long requesterId) : IRoleStore
 {
     public Task<AccountRoles?> GetAccountRolesAsync(long userId, CancellationToken ct = default) =>
-        Task.FromResult<AccountRoles?>(new AccountRoles(userId, false, []));
+        Task.FromResult<AccountRoles?>(new AccountRoles(userId, false, userId == requesterId
+            ? [new RoleRecord(AppRoles.DeliveryRequester, DateTime.UtcNow, false)] : []));
     public Task<bool> AddRoleAsync(long userId, string roleName, CancellationToken ct = default) =>
         throw new NotSupportedException();
 }

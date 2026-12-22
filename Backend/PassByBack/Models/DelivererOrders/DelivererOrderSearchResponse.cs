@@ -1,4 +1,7 @@
-﻿namespace PassByBack.Models.DelivererOrders;
+﻿using System.Text.Json.Serialization;
+using PassByBack.Models.Search;
+
+namespace PassByBack.Models.DelivererOrders;
 
 public record DelivererOrderSearchResponse(
     long DelivererIntentId,
@@ -18,5 +21,8 @@ public record DelivererOrderSearchResponse(
     decimal? AvailableMaxHeight,
 
     decimal? MinRewardReceived,
-    decimal? MaxRewardReceived
+    decimal? MaxRewardReceived,
+
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    RouteCompatibilityResponse? Route = null
 );
