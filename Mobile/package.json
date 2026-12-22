@@ -6,6 +6,10 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
+    "test": "node --test src/api/auth.test.js src/features/profile-management/credentials.test.js src/features/my-activity/activity.test.js src/features/my-activity/apiActivity.test.js src/features/reviews/reviews.test.js",
+    "test:my-activity": "node --test src/features/my-activity/activity.test.js src/features/my-activity/apiActivity.test.js",
+    "test:reviews": "node --test src/features/reviews/reviews.test.js",
+    "test:profile-management": "node --test src/features/profile-management/credentials.test.js",
     "preview": "vite preview --host 0.0.0.0",
     "android:sync": "npm run build && cap sync android",
     "android:open": "cap open android"
