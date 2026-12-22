@@ -4,6 +4,7 @@ import Orders from './Orders.jsx'
 import { authApi, rolesApi } from './api.js'
 import CourierOrders from './CourierOrders.jsx'
 import BackendDeals from './features/agreement/BackendDeals.jsx'
+import PaymentDemo from './features/agreement/PaymentDemo.jsx'
 import { OwnProfileCard, OwnReviews } from './features/profile/PublicProfile.jsx'
 import PublishedOrders from './features/profile/PublishedOrders.jsx'
 import Statistics from './features/profile/Statistics.jsx'
@@ -511,7 +512,11 @@ function Search({ onBack, toast, onSearchResults }) {
 const agreementUi = { Brand, PageHeader, Footer, Button, Field }
 
 export default function App() {
-  const [screen, setScreen] = useState(() => agreementDemoEnabled && new URLSearchParams(window.location.search).get('demo') === 'agreement' ? 'agreement-chat' : 'intro')
+  const [screen, setScreen] = useState(() => {
+    const demo = new URLSearchParams(window.location.search).get('demo')
+    if (agreementDemoEnabled && demo === 'payment') return 'payment-demo'
+    return agreementDemoEnabled && demo === 'agreement' ? 'agreement-chat' : 'intro'
+  })
   const [authMode, setAuthMode] = useState('register')
   const [account, setAccount] = useState(null)
   const [loginEmail, setLoginEmail] = useState('')
@@ -646,7 +651,8 @@ async function acquireCourierRole() {
 }
   const activeProfileRoles = ROLES.filter(name => account?.roles?.some(role => role.name === name && !role.isBlocked))
   let view
-  if (agreementDemoEnabled && screen.startsWith('agreement-')) view = <AgreementExperience screen={screen} navigate={setScreen} onExit={() => setScreen(account ? (isSetupComplete(progress) ? 'registered-home' : 'home') : 'intro')} ui={agreementUi} toast={toast} />
+  if (agreementDemoEnabled && screen === 'payment-demo') view = <PaymentDemo ui={agreementUi} onBack={() => setScreen('intro')} />
+  else if (agreementDemoEnabled && screen.startsWith('agreement-')) view = <AgreementExperience screen={screen} navigate={setScreen} onExit={() => setScreen(account ? (isSetupComplete(progress) ? 'registered-home' : 'home') : 'intro')} ui={agreementUi} toast={toast} />
   else if (['my-parcels', 'my-orders', 'create-parcel', 'create-order'].includes(screen)) view = <Orders
     key={`${screen}-${account?.email}`}
     account={account}
@@ -758,5 +764,5 @@ else if (backendMode && screen === 'backend-deals' && account) {
   else if (screen === 'role') view = <Role current={progress.role} onBack={goHome} onSave={role => saveProgress({ role })} />
   else if (screen === 'profile') view = <Profile account={account || { fullName: 'Ярослав Коваленко', email: 'yaroslav.k@gmail.com', phone: '+380 (67) 123-45-67' }} progress={progress} onBack={goHome} open={open} onLogout={() => { setAccount(null); setProgress(progressEmpty); setScreen('intro') }} onToast={toast} onRoleChange={updateProfileRole} />
   else if (screen === 'search') view = <Search onBack={goHome} toast={toast} onSearchResults={(items, route) => setSearchResults({ items, route, key: `search-${Date.now()}` })} />
-  return <div className="app-shell">{view}{agreementDemoEnabled && !screen.startsWith('agreement-') && <button className="agreement-demo-entry" onClick={() => setScreen('agreement-chat')}>Демо · угода</button>}{toastText && <div className="toast" role="status">{toastText}</div>}</div>
+  return <div className="app-shell">{view}{agreementDemoEnabled && screen !== 'payment-demo' && !screen.startsWith('agreement-') && <button className="agreement-demo-entry" onClick={() => setScreen('agreement-chat')}>Демо · угода</button>}{toastText && <div className="toast" role="status">{toastText}</div>}</div>
 }
