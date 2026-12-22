@@ -1,5 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { apiClient, authSession } from './api/runtime.js'
+import { registerAccount } from './api/authService.js'
+import { HttpError } from './api/httpClient.js'
+import { acquireRole, loadAccount } from './api/account.js'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import Management from './features/profile-management/Management.jsx'
+import ActivityFlow from './features/my-activity/ActivityFlow.jsx'
+import { createApiActivitySource } from './features/my-activity/apiActivitySource.js'
 import Orders from './Orders.jsx'
+
+const activitySource = createApiActivitySource(apiClient)
 
 const sampleOrders = [
   { id: 'PB-1048', from: 'Київ', to: 'Львів', route: 'Київ → Львів', item: 'Документи', size: '0,5 кг', price: 250, courier: 'Марко', time: 'Сьогодні, 14:30', ownerType: 'sender' },
@@ -27,39 +36,6 @@ function shuffleOrders(orders) {
   return shuffled
 }
 
-const progressEmpty = { documentValidated: false, identityVerified: false, paymentAdded: false, role: null, roles: [] }
-const mockDocumentOwner = 'Ярослав Коваленко'
-
-async function passwordDigest(value) {
-  const bytes = new TextEncoder().encode(value)
-  if (globalThis.crypto?.subtle) {
-    const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes)
-    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
-  }
-  let hash = 2166136261
-  for (const byte of bytes) hash = Math.imul(hash ^ byte, 16777619)
-  return `demo-${(hash >>> 0).toString(16)}`
-}
-
-function saved(key, fallback) {
-  try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback }
-}
-
-function normalizeProgress(value) {
-  const next = { ...progressEmpty, ...value }
-  next.roles = Array.isArray(next.roles) ? [...new Set(next.roles)] : next.role ? [next.role] : []
-  if (!next.identityVerified) {
-    next.paymentAdded = false
-    next.role = null
-    next.roles = []
-  } else if (!next.paymentAdded) {
-    next.role = null
-    next.roles = []
-  }
-  if (next.role && !next.roles.includes(next.role)) next.roles.push(next.role)
-  return next
-}
-
 function Brand() {
   return <div className="brand"><img className="brand-mark" src="/passby-icon.png" alt="" /><b>PassBy</b></div>
 }
@@ -83,7 +59,7 @@ function Field({ label, ...props }) {
   return <label className="field"><span>{label}</span><input required {...props} /></label>
 }
 
-function Intro({ onRegister, onLogin }) {
+function Intro({ onRegister, onLogin, onActivity }) {
   return <main className="screen intro-screen">
     <PageHeader right={<Button kind="outline compact" onClick={onLogin}>Увійти</Button>} />
     <section className="intro-hero">
@@ -93,6 +69,7 @@ function Intro({ onRegister, onLogin }) {
     </section>
     <Button className="wide" onClick={onRegister}>Створити акаунт <span>→</span></Button>
     <Button kind="secondary wide" onClick={onLogin}>У мене вже є акаунт</Button>
+    <Button kind="secondary wide" onClick={onActivity}>Моя активність</Button>
     <div className="benefits"><span>✓ Зручно для відправника</span><span>✓ Винагорода для кур’єра</span></div>
     <RouteArt />
     <section className="how-section"><span className="eyebrow">ЯК ЦЕ ПРАЦЮЄ</span><h2>З’єднуємо тих, кому по дорозі</h2>
@@ -109,57 +86,57 @@ function RouteArt() {
   </div>
 }
 
-function Auth({ mode, setMode, onBack, onRegister, onLogin, initialEmail = '', registrationNotice = false }) {
-  const [email, setEmail] = useState('')
+function Auth({ mode, setMode, onBack, onRegister, onLogin, initialEmail = '', notice }) {
+  const [email, setEmail] = useState(initialEmail)
   const [phone, setPhone] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const registering = mode === 'register'
-  async function submit(e) {
-    e.preventDefault()
+  const [busy,setBusy] = useState(false)
+  const submitting = useRef(null)
+  useEffect(() => () => submitting.current?.abort(), [])
+
+  async function submit(event) {
+    event.preventDefault()
+    if (submitting.current) return
+    const emailAddress = email.trim().toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+$/.test(emailAddress) || emailAddress.length > 320)
+      return setError('Перевірте адресу електронної пошти.')
+    if (!password.trim()) return setError('Введіть пароль.')
+    const controller = new AbortController()
+    submitting.current = controller
     setError('')
-    const normalizedEmail = email.trim().toLowerCase()
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) return setError('Введіть коректну адресу електронної пошти.')
-    if (password.length < 8) return setError('Пароль має містити щонайменше 8 символів.')
-    if (registering && !phone.trim()) return setError('Введіть номер телефону.')
+    setBusy(true)
     try {
-      const passwordHash = await passwordDigest(password)
-      registering ? onRegister({ email: normalizedEmail, phone: phone.trim(), passwordHash }) : onLogin(normalizedEmail, passwordHash, setError)
-    } catch {
-      setError('Не вдалося виконати дію. Спробуйте ще раз.')
+      const { signal } = controller
+      if (registering) {
+        const result = await registerAccount(apiClient, { email:emailAddress, password, phone }, signal)
+        if (!signal.aborted) onRegister(result)
+      } else {
+        await authSession.login(apiClient,emailAddress,password,{ signal })
+        if (!signal.aborted) onLogin()
+      }
+    } catch (reason) {
+      if (controller.signal.aborted) return
+      if (reason.status === 409) setError('Ця електронна адреса вже зареєстрована.')
+      else setError(reason instanceof HttpError ? reason.message : 'Не вдалося виконати запит.')
+    } finally {
+      submitting.current = null
+      if (!controller.signal.aborted) setBusy(false)
     }
   }
-  useEffect(() => { if (initialEmail) setEmail(initialEmail) }, [initialEmail])
   return <main className="screen auth-screen"><PageHeader title={registering ? 'Реєстрація' : 'Вхід'} back={onBack} backLabel="На головну" backIcon={registering ? '/figma-assets/register-icon.svg' : '/figma-assets/login-icon.svg'} />
     <section className="auth-hero"><span className="eyebrow">{registering ? 'НОВИЙ АКАУНТ' : 'ВХІД ДО PASSBY'}</span><h1>{registering ? 'Створити акаунт' : 'З поверненням!'}</h1><p>{registering ? 'Зареєструйтеся, щоб надіслати посилку або доставити її дорогою.' : 'Увійдіть за електронною поштою та паролем.'}</p></section>
-    {!registering && registrationNotice && <p className="success-note" role="status">Номер підтверджено. Увійдіть, щоб продовжити підготовку акаунта.</p>}
+    {!registering && notice && <p className="success-note" role="status">{notice}</p>}
     <form id="auth-form" className="form-card" onSubmit={submit} noValidate>
-      <div className="segmented"><button type="button" className={!registering ? 'selected' : ''} onClick={() => { setMode('login'); setError('') }}>Вхід</button><button type="button" className={registering ? 'selected' : ''} onClick={() => { setMode('register'); setError('') }}>Реєстрація</button></div>
-      <Field label="Електронна пошта" type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="name@example.com" />
-      <Field label="Пароль" type="password" autoComplete={registering ? 'new-password' : 'current-password'} value={password} onChange={e => setPassword(e.target.value)} placeholder="Щонайменше 8 символів" />
-      {registering && <Field label="Номер телефону" type="tel" autoComplete="tel" value={phone} onChange={e => setPhone(e.target.value)} placeholder="+380 67 123 45 67" />}
+      <div className="segmented"><button type="button" className={!registering ? 'selected' : ''} disabled={busy} onClick={() => { setMode('login'); setError('') }}>Вхід</button><button type="button" className={registering ? 'selected' : ''} disabled={busy} onClick={() => { setMode('register'); setError('') }}>Реєстрація</button></div>
+      <Field disabled={busy} label="Електронна пошта" type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="name@example.com" />
+      <Field disabled={busy} label="Пароль" type="password" autoComplete={registering ? 'new-password' : 'current-password'} value={password} onChange={e => setPassword(e.target.value)} placeholder={registering ? "Щонайменше 12 символів" : "Введіть пароль"} />
+      {registering && <Field disabled={busy} label="Номер телефону" type="tel" autoComplete="tel" value={phone} onChange={e => setPhone(e.target.value)} placeholder="+380 67 123 45 67" />}
       {error && <p className="error" role="alert">{error}</p>}
     </form>
-    <p className="switch-copy">{registering ? 'Вже маєте акаунт?' : 'Ще не маєте акаунта?'} <button type="button" onClick={() => { setMode(registering ? 'login' : 'register'); setError('') }}>{registering ? 'Увійти' : 'Зареєструватися'}</button></p>
-    <div className="auth-bottom"><Button className="wide" type="submit" form="auth-form">{registering ? 'Зареєструватися' : 'Увійти'} →</Button><Footer /></div>
-  </main>
-}
-
-function Confirmation({ phone, onConfirm, onBack }) {
-  const [code, setCode] = useState('842')
-  const [error, setError] = useState('')
-  const inputRefs = useRef([])
-  function changeDigit(index, value) {
-    const digit = value.replace(/\D/g, '').slice(-1)
-    setCode(current => { const next = current.padEnd(4, ' ').split(''); next[index] = digit || ' '; return next.join('').trimEnd() })
-    setError('')
-    if (digit && index < 3) inputRefs.current[index + 1]?.focus()
-  }
-  return <main className="screen auth-screen confirmation-screen"><PageHeader title="Підтвердження" back={onBack} backIcon="/figma-assets/confirmation-icon.svg" />
-    <section className="auth-hero"><h1>Підтвердження номера</h1><p>Введіть 4-значний код, надісланий на {phone}</p></section>
-    <form id="confirmation-form" className="form-card otp-form" onSubmit={e => { e.preventDefault(); code === '8420' ? onConfirm() : setError('Демо-код: 8420.') }}>
-      <div className="otp">{[0, 1, 2, 3].map(index => <input key={index} ref={node => { inputRefs.current[index] = node }} aria-label={`Цифра ${index + 1}`} inputMode="numeric" maxLength={1} value={(code[index] || '').trim()} onChange={e => changeDigit(index, e.target.value)} onKeyDown={e => { if (e.key === 'Backspace' && !code[index] && index > 0) inputRefs.current[index - 1]?.focus() }} />)}</div><p className="muted center">Надіслати код повторно через 00:59</p>{error && <p className="error" role="alert">{error}</p>}
-    </form><div className="auth-bottom"><Button className="wide" type="submit" form="confirmation-form">Підтвердити</Button><Footer text="PassBy · З’єднуємо відправників і тих, кому зручно доставити дорогою" /></div>
+    <p className="switch-copy">{registering ? 'Вже маєте акаунт?' : 'Ще не маєте акаунта?'} <button type="button" disabled={busy} onClick={() => { setMode(registering ? 'login' : 'register'); setError('') }}>{registering ? 'Увійти' : 'Зареєструватися'}</button></p>
+    <div className="auth-bottom"><Button className="wide" type="submit" form="auth-form" disabled={busy}>{busy ? 'Зачекайте…' : registering ? 'Зареєструватися' : 'Увійти'} →</Button><Footer /></div>
   </main>
 }
 
@@ -177,7 +154,7 @@ function isSetupComplete(progress) {
 function Progress({ progress, open, activeAction }) {
   const steps = [
     ['Верифікація', progress.identityVerified ? 'Документ перевірено' : progress.documentValidated ? 'Підтвердьте особу' : 'Документ не перевірено', 'verification'],
-    ['Спосіб оплати', progress.paymentAdded ? 'Картку додано' : 'Ще не додано', 'setup-payment'],
+    ['Спосіб оплати', progress.paymentAdded === null ? 'Не вдалося перевірити' : progress.paymentAdded ? 'Картку додано' : 'Ще не додано', 'setup-payment'],
     ['Вибір ролі', progress.role ? `Активна роль: ${roleName(progress.role)}` : 'Роль не обрана', 'role'],
   ]
   const count = [progress.identityVerified, progress.paymentAdded, !!progress.role].filter(Boolean).length
@@ -197,52 +174,41 @@ function Progress({ progress, open, activeAction }) {
 
 function roleName(role) { return role === 'courier' ? 'Кур’єр' : role === 'sender' ? 'Замовник' : '' }
 
-function Home({ account, progress, open, onProfile, onOrder, toast, searchResults, onSearch, onClearSearch, isRegistered }) {
+function Home({ account, progress, open, onProfile, onOrder, toast, searchResults, onSearch, onClearSearch, isRegistered, onActivity }) {
   const [visibleCount, setVisibleCount] = useState(3)
   const [randomOrders] = useState(() => shuffleOrders(orderPool))
   const setupComplete = isSetupComplete(progress)
   const activeAction = nextSetupAction(progress)
   const registeredHome = setupComplete
-  const firstName = account.fullName?.trim().split(/\s+/)[0] || 'Ярослав'
   const listedOrders = searchResults?.items || randomOrders
   const listKey = searchResults?.key || 'random'
   useEffect(() => { setVisibleCount(searchResults ? 10 : 3) }, [listKey])
-  return <main className="screen home-screen" data-screen={isRegistered ? 'registered-home' : 'home'}><PageHeader right={setupComplete ? <button className="avatar" aria-label="Профіль" onClick={onProfile}>Я</button> : <button className="locked-profile" aria-label="Профіль недоступний до завершення підготовки акаунта" onClick={() => toast('Завершіть верифікацію, додайте картку та оберіть роль, щоб відкрити профіль.')}><img src="/figma-assets/home-setup-icon.svg" alt="" /></button>} />
+  return <main className="screen home-screen" data-screen={isRegistered ? 'registered-home' : 'home'}><PageHeader right={<button className="avatar" aria-label="Профіль" onClick={onProfile}>{account.email[0].toUpperCase()}</button>} />
     {!setupComplete && <Progress progress={progress} open={open} activeAction={activeAction} />}
-    {registeredHome ? <section className="welcome-card home-ready-card"><span className="eyebrow">ПЛАТФОРМА СПІЛЬНОЇ ДОСТАВКИ</span><h1>Вітаємо, {firstName}!</h1><p>Переглядайте посилки, які можна доставити дорогою.</p><img className="welcome-art" src="/figma-assets/home-ready-icon.svg" alt="" /></section> : <section className="welcome-card role-welcome"><span className="eyebrow">ПЛАТФОРМА СПІЛЬНОЇ ДОСТАВКИ</span><h1>{progress.role ? `Вітаємо, ${firstName}!` : 'Оберіть свою роль'}</h1><p>{progress.role ? 'Надсилайте посилки або доставляйте їх дорогою.' : 'Надсилайте посилки або доставляйте їх дорогою. Оберіть, як користуватися PassBy.'}</p><img className="welcome-art people-art" src="/role-exchange.png" alt="Замовник і кур’єр обмінюються посилкою" /></section>}
+    {registeredHome ? <section className="welcome-card home-ready-card"><span className="eyebrow">ПЛАТФОРМА СПІЛЬНОЇ ДОСТАВКИ</span><h1>Вітаємо!</h1><p>Переглядайте посилки, які можна доставити дорогою.</p><img className="welcome-art" src="/figma-assets/home-ready-icon.svg" alt="" /></section> : <section className="welcome-card role-welcome"><span className="eyebrow">ПЛАТФОРМА СПІЛЬНОЇ ДОСТАВКИ</span><h1>{progress.role ? 'Вітаємо!' : 'Оберіть свою роль'}</h1><p>{progress.role ? 'Надсилайте посилки або доставляйте їх дорогою.' : 'Надсилайте посилки або доставляйте їх дорогою. Оберіть, як користуватися PassBy.'}</p><img className="welcome-art people-art" src="/role-exchange.png" alt="Замовник і кур’єр обмінюються посилкою" /></section>}
     {!progress.role && <section className="hint-card"><b>Почніть із вибору ролі</b><p>Відправник — надсилайте посилки.<br />Кур’єр — доставляйте їх дорогою.<br />Оберіть роль, щоб почати.</p><Button disabled={activeAction !== 'role'} onClick={() => open('role')}>Обрати роль</Button></section>}
     <section className="popular-section"><div className="section-heading"><div><h2>Замовлення інших</h2>{searchResults && <p>Результати пошуку · {searchResults.route}</p>}</div><div className="section-heading-actions">{searchResults && <button className="clear-search-button" onClick={onClearSearch}>Скинути</button>}<button className="search-icon-button" aria-label="Пошук замовлень" onClick={() => onSearch()}><img src="/figma-assets/home-ready-imgSearch.svg" alt="" /></button></div></div>
       {listedOrders.slice(0, visibleCount).map((order, i) => <article className="order-card" key={order.id} onClick={() => onOrder(order)}><span className="location-icon"><img src={`/figma-assets/home-ready-imgPin${i % 3 || ''}.svg`} alt="" /></span><div>{!registeredHome && <span className={`order-type-badge ${order.ownerType}`}>{order.ownerType === 'courier' ? 'Кур’єр' : 'Замовник'}</span>}<b>{order.route}</b><small>{order.item} · {order.size}</small><button className="pill-button" onClick={e => { e.stopPropagation(); onOrder(order) }}>{registeredHome ? 'Доставити' : 'Переглянути деталі'}</button></div><strong>{order.price} ₴</strong></article>)}
       {visibleCount < listedOrders.length && <button className="show-more-button" onClick={() => setVisibleCount(count => Math.min(count + 10, listedOrders.length))}>Показати ще <span>+10</span></button>}
     </section>
+    <Button className="wide" kind="secondary" onClick={onActivity}>Моя активність</Button>
     {registeredHome ? <div className="home-actions"><Button kind="outline" onClick={() => open('my-parcels')}><img className="home-action-icon" src="/figma-assets/home-ready-img1.svg" alt="" />+ Посилка</Button><Button onClick={() => open('my-orders')}>+ Замовлення</Button></div> : <Button className="wide" onClick={() => progress.role ? toast('Створення відправлення доступне після підключення сервера.') : toast('Для виконання дії підтвердіть роль.')}>＋ Створити відправлення</Button>}
     <Footer text="PassBy · З’єднуємо відправників і тих, кому зручно доставити дорогою" />
   </main>
 }
 
-function Verification({ account, progress, onBack, onUpdate }) {
-  const [number, setNumber] = useState('')
-  const [error, setError] = useState('')
-  function submitDocument(e) {
-    e.preventDefault()
-    const normalized = number.replace(/\s+/g, '').toUpperCase()
-    if (!/^(?:[A-ZА-ЯІЇЄҐ]{2}\d{6}|\d{9})$/u.test(normalized)) {
-      setError('Введіть номер у форматі AA123456 або дев’ять цифр.')
-      return
-    }
-    setNumber(normalized)
-    onUpdate({ documentValidated: true })
-  }
-  return <main className="screen form-screen"><PageHeader title="Верифікація" back={onBack} backIcon={progress.documentValidated ? '/figma-assets/verification-end-icon.svg' : '/figma-assets/verification-start-icon.svg'} />
-    <section className="auth-hero"><span className="eyebrow">КРОК 1 · ВЕРИФІКАЦІЯ</span><h1>{progress.identityVerified ? 'Особу підтверджено' : progress.documentValidated ? 'Це ваші дані?' : 'Перевірка документа'}</h1><p>{progress.documentValidated ? 'Чи належать ці дані вам?' : 'Введіть тестовий номер документа, щоб побачити дані. Це демонстраційна перевірка.'}</p></section>
-    {progress.documentValidated ? <section className="form-card verification-result"><div className="success-note">Дані документа підтверджено</div><small>Власник документа</small><b>{mockDocumentOwner}</b></section> : <form id="verification-form" className="form-card" onSubmit={submitDocument} noValidate><Field label="Номер документа" value={number} onChange={e => { setNumber(e.target.value); setError('') }} placeholder="Наприклад, AA123456" autoComplete="off" autoCapitalize="characters" />{error && <p className="error" role="alert">{error}</p>}</form>}
-    {progress.documentValidated && !progress.identityVerified ? <div className="auth-bottom"><Button className="wide" onClick={() => onUpdate({ identityVerified: true, verifiedFullName: mockDocumentOwner })}>Так, це я</Button><Button kind="secondary wide" onClick={() => onUpdate({ documentValidated: false })}>Ні, перевірити інший</Button><Footer text="PassBy · З’єднуємо відправників і тих, кому зручно доставити дорогою" /></div> : !progress.documentValidated ? <div className="auth-bottom"><Button className="wide" type="submit" form="verification-form">Перевірити документ</Button><Footer text="PassBy · З’єднуємо відправників і тих, кому зручно доставити дорогою" /></div> : <Footer />}
+function SetupStatus({ verification, progress, onBack, onRefresh }) {
+  const title = verification ? 'Верифікація' : 'Спосіб оплати'
+  const payment = progress.paymentAdded === null ? 'Не вдалося завантажити способи оплати.'
+    : progress.paymentAdded ? 'Є активний спосіб оплати.' : 'Активних способів оплати немає.'
+  return <main className="screen form-screen">
+    <PageHeader title={title} back={onBack} />
+    <section className="auth-hero">
+      <h1>{verification ? (progress.identityVerified ? 'Особу підтверджено' : 'Немає чинної верифікації') : payment}</h1>
+      <p>{verification ? 'Проходження перевірки в застосунку поки недоступне.' : 'Додавання картки в застосунку поки недоступне.'}</p>
+    </section>
+    <Button onClick={onRefresh}>Оновити статус</Button>
   </main>
-}
-
-function SetupPayment({ onBack, onSave }) {
-  const [card, setCard] = useState('4242424242424242')
-  return <main className="screen form-screen"><PageHeader title="Спосіб оплати" back={onBack} backIcon="/figma-assets/payment-icon.svg" /><section className="auth-hero"><h1>Платіжна картка</h1><p>Додайте картку для оплати доставок у PassBy.</p></section><form id="payment-form" className="form-card payment-form" onSubmit={e => { e.preventDefault(); onSave() }}><Field label="Номер картки" inputMode="numeric" value={card.replace(/(\d{4})(?=\d)/g, '$1 ')} onChange={e => setCard(e.target.value.replace(/\D/g, '').slice(0, 16))} placeholder="4242 4242 4242 4242" /><div className="split-fields"><Field label="Термін дії (MM/YY)" defaultValue="08/28" /><Field label="CVC/CVV" inputMode="numeric" defaultValue="123" /></div><Field label="Ім’я на картці" defaultValue="Jane Doe" /></form><div className="auth-bottom"><Button className="wide" type="submit" form="payment-form">Зберегти картку</Button><Footer text="PassBy · З’єднуємо відправників і тих, кому зручно доставити дорогою" /></div></main>
 }
 
 function Role({ current, onBack, onSave }) {
@@ -250,16 +216,17 @@ function Role({ current, onBack, onSave }) {
   return <main className="screen form-screen"><PageHeader title="Роль" back={onBack} backIcon="/figma-assets/role-icon.svg" /><section className="auth-hero"><h1>Оберіть вашу роль</h1><p>Ви можете змінити або поєднувати ролі пізніше в профілі.</p></section><div className="role-options"><button className={`role-option role-select ${role === 'sender' ? 'active' : ''}`} onClick={() => setRole('sender')}><span><img src="/figma-assets/role-imgPackage.svg" alt="" /></span><b>Замовник</b><small>Хочу надсилати посилки та знаходити попутних кур’єрів</small></button><button className={`role-option role-select ${role === 'courier' ? 'active' : ''}`} onClick={() => setRole('courier')}><span><img src="/figma-assets/role-imgRoute.svg" alt="" /></span><b>Кур’єр</b><small>Планую поїздки та хочу заробляти на доставці по дорозі</small></button></div><div className="auth-bottom"><Button className="wide" onClick={() => onSave(role)}>Продовжити</Button><Footer text="PassBy · З’єднуємо відправників і тих, кому зручно доставити дорогою" /></div></main>
 }
 
-function Profile({ account, progress, onBack, open, onLogout, onToast, onRoleChange }) {
-  const [activeRole, setActiveRole] = useState(progress.role || 'sender')
-  const roles = progress.roles?.length ? progress.roles : progress.role ? [progress.role] : []
-  function chooseRole(role) { setActiveRole(role); onRoleChange(role) }
+function Profile({ account, progress, onBack, open, onLogout, onToast, onRoleChange, onActivity }) {
+  const { role:activeRole, roles } = progress
   return <main className="screen form-screen profile-screen"><PageHeader title="Мій профіль" back={onBack} backIcon="/figma-assets/profile-imgArrow.svg" />
-    <section className="profile-user-card"><div className="profile-avatar-wrap"><span className="profile-picture">{account.fullName?.slice(0, 1).toUpperCase() || 'Я'}</span><img className="profile-camera" src="/figma-assets/profile-imgCamera.svg" alt="" /></div><h1>{account.fullName || 'Ярослав Коваленко'}</h1><span className="verified"><img src="/figma-assets/profile-imgCheck.svg" alt="" /> Особу підтверджено</span><div className="profile-rating"><b>★ 4.95 (48 відгуків)</b><small>На PassBy з жовтня 2026</small></div></section>
-    <section className="profile-activity-card"><small className="profile-section-label">Активна роль · {roles.length}/2</small><div className="profile-role-switch"><button className={`${activeRole === 'sender' ? 'selected' : ''} ${roles.includes('sender') ? 'role-added' : 'add-role'}`} onClick={() => chooseRole('sender')}>{roles.includes('sender') ? 'Я Замовник' : '＋ Додати замовника'}</button><button className={`${activeRole === 'courier' ? 'selected' : ''} ${roles.includes('courier') ? 'role-added' : 'add-role'}`} onClick={() => chooseRole('courier')}>{roles.includes('courier') ? 'Я Кур’єр' : '＋ Додати кур’єра'}</button></div><button className="profile-row" onClick={() => onToast('Ваші посилки з’являться тут.')}><span className="profile-row-icon"><img src="/figma-assets/profile-imgBox.svg" alt="" /></span><span><b>Мої посилки</b><small>Активні відправлення</small></span><em>2</em><img className="profile-chevron" src="/figma-assets/profile-imgChevron.svg" alt="" /></button><button className="profile-row" onClick={() => onToast('Ваші замовлення з’являться тут.')}><span className="profile-row-icon"><img src="/figma-assets/profile-imgOrders.svg" alt="" /></span><span><b>Мої замовлення</b><small>Доставки у виконанні</small></span><img className="profile-chevron" src="/figma-assets/profile-imgChevron.svg" alt="" /></button></section>
-    <section className="profile-stats"><article><b>12</b><small>Відправлень</small></article><article><b>36</b><small>Доставок</small></article><article><b>100%</b><small>Вчасно</small></article></section>
-    <section className="profile-data-card"><div className="profile-data-heading"><b>Особисті дані</b><button onClick={() => onToast('Редагування даних буде доступне пізніше.')}>Редагувати дані</button></div><div><small>Телефон</small><b>{account.phone || '+380 (67) 123-45-67'}</b><img src="/figma-assets/profile-imgCheck.svg" alt="Підтверджено" /></div><div><small>Email</small><b>{account.email}</b></div><div><small>Місто</small><b>Київ</b></div></section>
-    <section className="profile-menu-card"><button className="profile-row" onClick={() => open('setup-payment')}><span className="profile-row-icon"><img src="/figma-assets/profile-imgWallet.svg" alt="" /></span><span><b>Гаманець та виплати</b></span><em>1 450 грн</em><img className="profile-chevron" src="/figma-assets/profile-imgChevron.svg" alt="" /></button><button className="profile-row" onClick={() => onToast('Способи пересування з’являться тут.')}><span className="profile-row-icon"><img src="/figma-assets/profile-imgCar.svg" alt="" /></span><span><b>Способи пересування</b><small>Авто / Пішки</small></span><img className="profile-chevron" src="/figma-assets/profile-imgChevron.svg" alt="" /></button><button className="profile-row" onClick={() => open('verification')}><span className="profile-row-icon"><img src="/figma-assets/profile-imgShield.svg" alt="" /></span><span><b>Безпека та верифікація</b></span><img className="profile-chevron" src="/figma-assets/profile-imgChevron.svg" alt="" /></button></section>
+    <section className="profile-user-card"><div className="profile-avatar-wrap"><span className="profile-picture">{account.email[0].toUpperCase()}</span></div>
+      <h1 style={{ overflowWrap:'anywhere' }}>{account.email}</h1>
+      {progress.identityVerified ? <span className="verified"><img src="/figma-assets/profile-imgCheck.svg" alt="" /> Особу підтверджено</span>
+        : <small>Немає чинної верифікації</small>}
+    </section>
+    <section className="profile-activity-card"><small className="profile-section-label">Активна роль · {roles.length}/2</small><div className="profile-role-switch"><button className={`${activeRole === 'sender' ? 'selected' : ''} ${roles.includes('sender') ? 'role-added' : 'add-role'}`} onClick={() => onRoleChange('sender')}>{roles.includes('sender') ? 'Я Замовник' : '＋ Додати замовника'}</button><button className={`${activeRole === 'courier' ? 'selected' : ''} ${roles.includes('courier') ? 'role-added' : 'add-role'}`} onClick={() => onRoleChange('courier')}>{roles.includes('courier') ? 'Я Кур’єр' : '＋ Додати кур’єра'}</button></div><button className="profile-row" onClick={() => onActivity('parcels')}><span className="profile-row-icon"><img src="/figma-assets/profile-imgBox.svg" alt="" /></span><span><b>Мої посилки</b><small>Активні відправлення</small></span><img className="profile-chevron" src="/figma-assets/profile-imgChevron.svg" alt="" /></button><button className="profile-row" onClick={() => onActivity('orders')}><span className="profile-row-icon"><img src="/figma-assets/profile-imgOrders.svg" alt="" /></span><span><b>Мої замовлення</b><small>Доставки у виконанні</small></span><img className="profile-chevron" src="/figma-assets/profile-imgChevron.svg" alt="" /></button></section>
+    <section className="profile-data-card"><div className="profile-data-heading"><b>Особисті дані</b><button onClick={() => open('management')}>Редагувати дані</button></div><div><small>Email</small><b style={{overflowWrap:"anywhere"}}>{account.email}</b></div></section>
+    <section className="profile-menu-card"><button className="profile-row" onClick={() => open('setup-payment')}><span className="profile-row-icon"><img src="/figma-assets/profile-imgWallet.svg" alt="" /></span><span><b>Гаманець та виплати</b></span><img className="profile-chevron" src="/figma-assets/profile-imgChevron.svg" alt="" /></button><button className="profile-row" onClick={() => onToast('Способи пересування з’являться тут.')}><span className="profile-row-icon"><img src="/figma-assets/profile-imgCar.svg" alt="" /></span><span><b>Способи пересування</b></span><img className="profile-chevron" src="/figma-assets/profile-imgChevron.svg" alt="" /></button><button className="profile-row" onClick={() => open('verification')}><span className="profile-row-icon"><img src="/figma-assets/profile-imgShield.svg" alt="" /></span><span><b>Безпека та верифікація</b></span><img className="profile-chevron" src="/figma-assets/profile-imgChevron.svg" alt="" /></button></section>
     <Button kind="danger wide" onClick={onLogout}><img className="logout-icon" src="/figma-assets/profile-imgLogout.svg" alt="" />Вийти з акаунту</Button><Footer />
   </main>
 }
@@ -278,84 +245,161 @@ function Search({ onBack, toast, onSearchResults }) {
   </main>
 }
 
-export default function App() {
+export default function App({ Demo }) {
+  if (import.meta.env.DEV && Demo) {
+    return <div className="app-shell"><Demo {...{ PageHeader, Button, Footer, Field, Role }} /></div>
+  }
+  return <PassByApp />
+}
+
+function PassByApp() {
   const [screen, setScreen] = useState('intro')
-  const [authMode, setAuthMode] = useState('register')
+  const [activity, setActivity] = useState(null)
+  const [authMode, setAuthMode] = useState('login')
   const [account, setAccount] = useState(null)
   const [loginEmail, setLoginEmail] = useState('')
-  const [registrationNotice, setRegistrationNotice] = useState(false)
-  const [pending, setPending] = useState(null)
-  const [progress, setProgress] = useState(progressEmpty)
+  const [notice, setNotice] = useState('')
+  const [progress, setProgress] = useState(null)
+  const [loadError, setLoadError] = useState('')
+  const [reload, setReload] = useState(0)
   const [toastText, setToastText] = useState('')
   const [searchResults, setSearchResults] = useState(null)
-  useEffect(() => { if (!toastText) return; const id = setTimeout(() => setToastText(''), 2800); return () => clearTimeout(id) }, [toastText])
-  const toast = value => setToastText(value)
-  function enter(info) {
-    setAccount(info)
-    const nextProgress = normalizeProgress(saved(`passby-progress:${info.email}`, progressEmpty))
-    setProgress(nextProgress)
-    setScreen(isSetupComplete(nextProgress) ? 'registered-home' : 'home')
+  const roleRequest = useRef(null)
+  useEffect(() => {
+    if (!toastText) return
+    const id = setTimeout(() => setToastText(''), 2800)
+    return () => clearTimeout(id)
+  }, [toastText])
+
+  function showAuth(mode, email = '', message = '') {
+    setAuthMode(mode)
+    setLoginEmail(email)
+    setNotice(message)
+    setScreen('auth')
   }
-  function goHome() { setScreen(isSetupComplete(progress) ? 'registered-home' : 'home') }
-  function open(action) {
-    const requiredAction = nextSetupAction(progress)
-    if (requiredAction && ['verification', 'setup-payment', 'role'].includes(action) && action !== requiredAction) {
-      const requiredLabel = requiredAction === 'verification' ? 'верифікацію' : requiredAction === 'setup-payment' ? 'додавання способу оплати' : 'вибір ролі'
-      toast(`Спочатку завершіть ${requiredLabel}.`)
+
+  useEffect(() => {
+    return authSession.onEnd(reason => {
+      roleRequest.current?.abort()
+      roleRequest.current = null
+      setActivity(null)
+      setAccount(null)
+      setProgress(null)
+      setLoadError('')
+      setSearchResults(null)
+      setToastText('')
+      const message = reason === 'password' ? 'Пароль змінено. Увійдіть із новим паролем.'
+        : reason === 'expired' ? 'Сеанс завершився. Увійдіть повторно.' : ''
+      showAuth('login', reason === 'logout' ? '' : account?.email, message)
+    })
+  }, [account])
+
+  const expiresAt = account?.expiresAt
+  useEffect(() => {
+    if (!expiresAt) return
+    const checkSession = () => authSession.getToken()
+    const timer = setTimeout(checkSession, Math.max(0, expiresAt - Date.now()) + 1)
+    window.addEventListener('pageshow', checkSession)
+    document.addEventListener('visibilitychange', checkSession)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('pageshow', checkSession)
+      document.removeEventListener('visibilitychange', checkSession)
+    }
+  }, [expiresAt])
+
+  useEffect(() => {
+    if (!expiresAt) return
+    const controller = new AbortController()
+    const { signal } = controller
+    setLoadError('')
+    loadAccount(apiClient,signal).then(data => {
+      if (signal.aborted || !authSession.getToken()) return
+      setProgress(previous => data.roles.includes(previous?.role) ? { ...data, role:previous.role } : data)
+      setScreen(current => current === 'loading-activity' ? 'activity' : 'home')
+    }).catch(error => {
+      if (!signal.aborted && error.status !== 401) setLoadError(error.message)
+    })
+    return () => controller.abort()
+  }, [expiresAt,reload])
+
+  function openActivity(tab) {
+    setActivity({ tab, from:screen === 'profile' ? 'profile' : 'home' })
+    if (account) setScreen('activity')
+    else showAuth('login')
+  }
+
+  function refresh() {
+    setScreen(activity ? 'loading-activity' : 'loading')
+    setReload(value => value + 1)
+  }
+
+  const setVerified = useCallback(identityVerified => {
+    setProgress(previous => previous && { ...previous, identityVerified })
+  }, [])
+
+  const goHome = () => setScreen('home')
+  const toast = setToastText
+  const open = setScreen
+  const logout = () => authSession.clear()
+
+  async function selectRole(role) {
+    if (roleRequest.current) return
+    if (progress.roles.includes(role)) {
+      setProgress({ ...progress, role })
+      if (screen === 'role') goHome()
       return
     }
-    setScreen(action)
-  }
-  function saveProgress(patch) {
-    if (patch.identityVerified && !progress.documentValidated) { toast('Спочатку перевірте документ.'); return }
-    if (patch.paymentAdded && !progress.identityVerified) { toast('Спочатку завершіть верифікацію.'); return }
-    if (patch.role && (!progress.identityVerified || !progress.paymentAdded)) { toast('Спочатку завершіть верифікацію та додайте картку.'); return }
-    const { verifiedFullName, ...progressPatch } = patch
-    const next = normalizeProgress({ ...progress, ...progressPatch })
-    setProgress(next)
-    if (account?.email) localStorage.setItem(`passby-progress:${account.email}`, JSON.stringify(next))
-    if (verifiedFullName && account?.email) {
-      const updatedAccount = { ...account, fullName: verifiedFullName }
-      setAccount(updatedAccount)
-      localStorage.setItem(`passby-account:${account.email}`, JSON.stringify(updatedAccount))
+    const controller = new AbortController()
+    roleRequest.current = controller
+    try {
+      const roles = await acquireRole(apiClient,role,controller.signal)
+      if (controller.signal.aborted) return
+      setProgress(previous => ({ ...previous, roles, role }))
+      setScreen(current => current === 'role' ? 'home' : current)
+    } catch (error) {
+      if (!controller.signal.aborted) toast(error.status === 409 ? 'Роль уже додано або заблоковано.' : error.message)
+    } finally {
+      if (roleRequest.current === controller) roleRequest.current = null
     }
-    if (patch.identityVerified || patch.paymentAdded || patch.role) setScreen(isSetupComplete(next) ? 'registered-home' : 'home')
   }
-  function updateProfileRole(role) {
-    const existingRoles = progress.roles?.length ? progress.roles : progress.role ? [progress.role] : []
-    const roles = existingRoles.includes(role) ? existingRoles : existingRoles.length < 2 ? [...existingRoles, role] : existingRoles
-    const next = { ...progress, role, roles }
-    setProgress(next)
-    if (account?.email) localStorage.setItem(`passby-progress:${account.email}`, JSON.stringify(next))
-  }
-  function login(email, passwordHash, setError) { const stored = saved(`passby-account:${email}`, null); if (!stored) return setError('Акаунт не знайдено. Спочатку створіть його.'); if (stored.passwordHash !== passwordHash) return setError('Неправильний пароль. Спробуйте ще раз.'); setRegistrationNotice(false); enter(stored) }
+
   let view
-  if (['my-parcels', 'my-orders', 'create-parcel', 'create-order'].includes(screen)) {
-  return (
-    <div className="app-shell">
-      <Orders
-        key={`${screen}-${account?.email}`}
-        account={account}
-        initialRole={progress.role || 'sender'}
-        initialScreen={{
-          'my-parcels': 'parcels',
-          'my-orders': 'orders',
-          'create-parcel': 'parcel-form',
-          'create-order': 'order-form'
-        }[screen]}
-        onBack={goHome}
-      />
-    </div>
-  )
-}
-  if (screen === 'intro') view = <Intro onRegister={() => { setAuthMode('register'); setScreen('auth') }} onLogin={() => { setAuthMode('login'); setScreen('auth') }} />
-  else if (screen === 'auth') view = <Auth mode={authMode} setMode={setAuthMode} onBack={() => setScreen('intro')} onRegister={info => { setPending(info); setScreen('confirmation') }} onLogin={login} initialEmail={loginEmail} registrationNotice={registrationNotice} />
-  else if (screen === 'confirmation') view = <Confirmation phone={pending?.phone} onBack={() => setScreen('auth')} onConfirm={() => { const verified = { ...pending, phoneVerified: true }; localStorage.setItem(`passby-account:${verified.email}`, JSON.stringify(verified)); localStorage.setItem(`passby-progress:${verified.email}`, JSON.stringify(progressEmpty)); setLoginEmail(verified.email); setRegistrationNotice(true); setPending(null); setAccount(null); setProgress({ ...progressEmpty }); setAuthMode('login'); setScreen('auth') }} />
-  else if (screen === 'home' || screen === 'registered-home') view = <Home account={account || { fullName: 'Ярослав Коваленко' }} progress={progress} open={open} onProfile={() => setScreen('profile')} onOrder={() => toast('Деталі замовлення поки недоступні.')} toast={toast} searchResults={searchResults} onSearch={() => setScreen('search')} onClearSearch={() => setSearchResults(null)} isRegistered={screen === 'registered-home'} />
-  else if (screen === 'verification') view = <Verification account={account || { fullName: 'Користувач' }} progress={progress} onBack={goHome} onUpdate={saveProgress} />
-  else if (screen === 'setup-payment') view = <SetupPayment onBack={goHome} onSave={() => saveProgress({ paymentAdded: true })} />
-  else if (screen === 'role') view = <Role current={progress.role} onBack={goHome} onSave={role => saveProgress({ role })} />
-  else if (screen === 'profile') view = <Profile account={account || { fullName: 'Ярослав Коваленко', email: 'yaroslav.k@gmail.com', phone: '+380 (67) 123-45-67' }} progress={progress} onBack={goHome} open={open} onLogout={() => { setAccount(null); setProgress(progressEmpty); setScreen('intro') }} onToast={toast} onRoleChange={updateProfileRole} />
+  if (screen === 'activity') view = <ActivityFlow source={activitySource}
+    initialTab={activity.tab ?? (progress.role === 'courier' ? 'orders' : 'parcels')}
+    initialRole={progress.role} granted={progress.roles} userId={progress.userId}
+    onBack={() => { setScreen(activity.from); setActivity(null) }}
+    onSignIn={logout} onSignOut={logout} PageHeader={PageHeader} Button={Button} Footer={Footer} />
+  else if (screen === 'management') view = <Management PageHeader={PageHeader}
+    initialEmail={account.email} onVerified={setVerified}
+    onUpdate={() => setAccount(authSession.getAccount())}
+    onBack={() => setScreen('profile')} />
+  else if (screen === 'intro') view = <Intro onActivity={() => openActivity()} onRegister={() => showAuth('register')} onLogin={() => showAuth('login')} />
+  else if (screen === 'auth') view = <Auth key={authMode} mode={authMode} setMode={mode => showAuth(mode)}
+    onBack={() => { setActivity(null); setScreen('intro') }} initialEmail={loginEmail} notice={notice}
+    onRegister={({email}) => showAuth('login',email,'Акаунт створено. Увійдіть, щоб продовжити.')}
+    onLogin={() => {
+      setAccount(authSession.getAccount())
+      setLoginEmail('')
+      setNotice('')
+      setScreen(activity ? 'loading-activity' : 'loading')
+    }} />
+  else if (screen === 'loading' || screen === 'loading-activity') view = <main className="screen form-screen"><PageHeader />
+    {loadError ? <><p role="alert" className="error">{loadError}</p>
+      <Button onClick={refresh}>Спробувати ще раз</Button></> : <p role="status">Завантажуємо профіль…</p>}
+    <Button kind="secondary" onClick={logout}>Вийти з акаунту</Button>
+  </main>
+  else if (screen === 'home') view = <Home onActivity={() => openActivity()} account={account} progress={progress} open={open} onProfile={() => setScreen('profile')}
+    onOrder={() => toast('Деталі замовлення поки недоступні.')} toast={toast} searchResults={searchResults}
+    onSearch={() => setScreen('search')} onClearSearch={() => setSearchResults(null)} isRegistered={isSetupComplete(progress)} />
+  else if (screen === 'verification' || screen === 'setup-payment') view = <SetupStatus
+    verification={screen === 'verification'} progress={progress} onBack={goHome} onRefresh={refresh} />
+  else if (screen === 'role') view = <Role current={progress.role} onBack={goHome} onSave={selectRole} />
+  else if (screen === 'profile') view = <Profile onActivity={openActivity} account={account} progress={progress} onBack={goHome}
+    open={open} onLogout={logout} onToast={toast} onRoleChange={selectRole} />
+  else if (screen === 'my-parcels' || screen === 'my-orders') view = <Orders
+    account={{ ...account, userId:progress.userId }} initialRole={progress.role}
+    initialScreen={screen === 'my-parcels' ? 'parcels' : 'orders'} onBack={goHome} />
   else if (screen === 'search') view = <Search onBack={goHome} toast={toast} onSearchResults={(items, route) => setSearchResults({ items, route, key: `search-${Date.now()}` })} />
   return <div className="app-shell">{view}{toastText && <div className="toast" role="status">{toastText}</div>}</div>
 }

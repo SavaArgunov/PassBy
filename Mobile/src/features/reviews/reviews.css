@@ -1,0 +1,96 @@
+.rv-screen {
+  padding: max(16px, env(safe-area-inset-top)) 16px 24px;
+  min-height: 100dvh;
+  background: #f6f8fa;
+  color: #111b2e;
+  font-size: 14px;
+}
+.rv-screen .topbar { margin: 0 0 16px; }
+.rv-screen .brand { gap: 9px; font-size: 20px; }
+.rv-screen .brand-mark { width: 30px; height: 30px; }
+.rv-avatar {
+  width: 34px; height: 34px; display: grid; place-items: center;
+  border-radius: 50%; background: #e5efff; color: #1551bc; font-weight: 700;
+}
+.rv-summary {
+  display: grid; gap: 9px; padding: 16px;
+  border: 1px solid #dbe5f3; border-radius: 21px; background: #edf4ff;
+}
+.rv-screen h1, .rv-screen h2, .rv-summary p { margin: 0; }
+.rv-screen h1 { font-size: 24px; line-height: 1.2; }
+.rv-screen h2 { font-size: 17px; }
+.rv-summary p { color: #485971; }
+.rv-summary .rv-eyebrow {
+  color: #174bb8; text-transform: uppercase; letter-spacing: .09em;
+  font-size: 10px; font-weight: 700;
+}
+.rv-entry { margin: 4px 0; }
+.rv-entry .button { width: 100%; }
+.rv-entry .rv-reviewed { color: #147044; font-weight: 600; }
+.rv-history, .rv-demo-controls { display: grid; gap: 12px; }
+.rv-demo-controls {
+  margin-top: 20px; padding: 14px; border: 1px solid #dbe5f3;
+  border-radius: 14px; background: #fff; color: #40516b;
+}
+.rv-demo-controls label { display: grid; gap: 4px; }
+.rv-demo-controls select {
+  width: 100%; min-height: 38px; padding: 5px 8px;
+  border: 1px solid #dbe5f3; border-radius: 8px; background: #fff; color: inherit;
+}
+.rv-demo-controls .rv-failure { display: flex; align-items: center; gap: 8px; }
+.rv-screen:has(.rv-dialog[open]) .rv-demo-controls { visibility: hidden; }
+
+.rv-dialog {
+  box-sizing: border-box;
+  width: min(344px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid #dbe4f0;
+  border-radius: 20px;
+  background: #fff;
+  color: #111a2d;
+  box-shadow: 0 12px 32px #182b4733;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.rv-dialog::backdrop { background: rgb(22 34 55 / 38%); }
+body:has(.rv-dialog[open]) { overflow: hidden; }
+.rv-dialog-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.rv-dialog h2 { margin: 0; font-size: 20px; line-height: 26px; font-weight: 700; }
+.rv-close {
+  display: grid; place-items: center; flex: 0 0 36px; height: 36px; padding: 0;
+  border: 0; border-radius: 12px; background: #f5f8fb; color: #64758d;
+}
+.rv-dialog-context { margin: 14px 0; color: #485971; font-size: 13px; line-height: 18px; }
+.rv-form, .rv-terminal { display: grid; gap: 13px; }
+.rv-rating { border: 0; margin: 0; padding: 0; min-width: 0; }
+.rv-rating legend { padding: 0; margin-bottom: 6px; font-weight: 700; }
+.rv-stars { display: flex; flex-wrap: wrap; gap: 7px; }
+.rv-star { position: relative; cursor: pointer; }
+.rv-star input, .rv-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.rv-star span {
+  display: grid; place-items: center; width: 42px; height: 42px;
+  border: 1px solid transparent; border-radius: 12px; color: #60718a; background: #f5f8fb;
+}
+.rv-star.rv-filled span { color: #205de2; background: #edf5ff; }
+.rv-star input:checked + span { border-color: #d7e7ff; }
+.rv-dialog :focus-visible, .rv-star input:focus-visible + span { outline: 2px solid #1b58db; outline-offset: 2px; }
+.rv-dialog h2:focus, .rv-terminal p:focus { outline: none; }
+.rv-rating-text { margin: 8px 0 0; color: #1855dd; font-size: 13px; font-weight: 600; }
+.rv-comment { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+.rv-comment textarea {
+  width: 100%; min-height: 82px; padding: 10px 12px; resize: none;
+  border: 1px solid #dae4f1; border-radius: 11px; background: #fff;
+  font-family: inherit; font-size: 14px; font-weight: 400; line-height: 20px;
+  color: #455770;
+}
+.rv-dialog .button { width: 100%; min-height: 48px; border-radius: 14px; font-size: 14px; font-weight: 600; }
+.rv-dialog .button.primary { background: #1d5de3; color: #fff; }
+.rv-dialog .button.secondary { min-height: 42px; border: 1px solid #dae4f1; background: #fff; color: #40516b; }
+.rv-dialog button:disabled { opacity: .65; cursor: default; }
+.rv-error, .rv-terminal p { margin: 0; }
+.rv-error, .rv-terminal [role="alert"] { color: #a4262d; }
+.rv-terminal [role="status"] { color: #147044; }
