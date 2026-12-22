@@ -1,3 +1,54 @@
+/* Base layout rules required under figma.css */
+.screen{display:flex;flex-direction:column;width:100%;max-width:430px;margin:0 auto;min-height:100dvh;color:var(--text)}
+.brand{display:flex;align-items:center;font-weight:700;color:var(--text)}
+.plain-button{border:0;background:transparent;padding:0;cursor:pointer;font:inherit}
+.button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid transparent;color:#fff;cursor:pointer;transition:opacity .15s}
+.button:disabled{opacity:.5;cursor:not-allowed}
+.button.wide{width:100%}
+.button.compact{min-height:36px;padding:0 14px;border-radius:10px;font-size:13px}
+.eyebrow{display:block;font-weight:700;text-transform:uppercase}
+.benefits{display:flex;justify-content:space-between;color:var(--muted)}
+.route-art{position:relative;overflow:hidden;width:100%}
+.route-dash{position:absolute;border-style:dashed;border-radius:50%;pointer-events:none}
+.route-stop{position:absolute;display:grid;place-items:center;background:#fff;border:1px solid var(--border)}
+.route-caption{position:absolute;display:flex;flex-direction:column;justify-content:center;background:#fff}
+.how-section{display:flex;flex-direction:column}
+.how-card{display:flex;align-items:flex-start;background:#fff;border:1px solid var(--border)}
+.how-card>span{font-weight:700;color:var(--blue)}
+.form-card{display:flex;flex-direction:column;width:100%;border:1px solid var(--border)}
+.field{display:flex;flex-direction:column;width:100%}
+.field input,.field select,.field textarea{width:100%;border:1px solid var(--border);background:#fff;outline:none;font:inherit}
+.field input:focus,.field select:focus{border-color:var(--blue)}
+.split-fields{display:grid;grid-template-columns:1fr 1fr}
+.segmented{display:grid;grid-template-columns:1fr 1fr;width:100%}
+.segmented button{border:0;background:transparent;color:var(--muted);cursor:pointer}
+.segmented .selected{background:#fff;color:var(--blue)}
+.switch-copy button{border:0;background:transparent;padding:0;color:var(--blue);font-weight:600;cursor:pointer}
+.error{margin:0;padding:10px 12px;border-radius:10px;background:#fef2f2;color:#dc2626;font-size:12px}
+.muted{color:var(--muted);font-size:12px}.center{text-align:center}
+.footer{display:flex;flex-direction:column;align-items:center;text-align:center;color:var(--muted);width:100%}
+.gesture{width:120px;border-radius:99px}
+.progress-card{border:1px solid var(--border)}
+.progress-heading{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border)}
+.progress-heading>b{border-radius:10px;background:var(--blue-light);color:var(--blue)}
+.progress-row{display:flex;align-items:center;width:100%;border:0;border-bottom:1px solid var(--border);background:transparent;text-align:left;cursor:pointer}
+.progress-row:last-child{border-bottom:0}
+.progress-row>span:nth-child(2){display:flex;flex-direction:column;flex:1}
+.step-number{display:grid;place-items:center;border-radius:50%;background:#f1f5f9;font-weight:600;flex:none}
+.avatar{display:grid;place-items:center;border:0;border-radius:50%;font-weight:700;cursor:pointer}
+.welcome-card{position:relative;width:100%;overflow:hidden}
+.welcome-art{position:absolute}
+.section-heading{display:flex;justify-content:space-between;width:100%}
+.order-card{display:grid;align-items:center;background:#fff;border:1px solid var(--border);cursor:pointer}
+.location-icon{display:grid;place-items:center;background:var(--blue-light)}
+.order-card>div{display:flex;flex-direction:column}
+.pill-button{border:0;background:var(--blue-light);color:var(--blue);font-weight:600;cursor:pointer}
+.role-options{display:flex;flex-direction:column}
+.role-option.role-select{display:grid;align-items:center;width:100%;border:1px solid var(--border);background:#fff;text-align:left;cursor:pointer}
+.role-option.role-select>span{display:grid;place-items:center}
+.profile-picture{display:grid;place-items:center;border-radius:50%;background:var(--blue-light);color:var(--blue);font-weight:700}
+.verified{border-radius:99px;background:#f0fdf4;color:#15803d;font-weight:600}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);max-width:390px;padding:10px 14px;border-radius:12px;background:#0f172a;color:#fff;font-size:12px;z-index:50}
 /* Mobile web layout tuned against the PassBy Figma frames. */
 :root{--blue:#2563eb;--blue-light:#eff6ff;--text:#0f172a;--muted:#64748b;--border:#e2e8f0;--screen:#f8fafc}
 html,body,#root{min-height:100%;background:#f8fafc}
@@ -61,6 +112,7 @@ html,body,#root{min-height:100%;background:#f8fafc}
 .search-order-card{display:grid;gap:8px;padding:14px;border:1px solid #e2e8f0;border-radius:18px;background:#fff}.search-order-card h2{margin:2px 0 4px;font-size:17px;line-height:22px}.search-order-card>small,.search-place small,.package-size small{color:#64748b;font-size:10px}.search-order-card>b,.search-place b{font-size:12px;font-weight:500}.package-size{display:grid;gap:4px;padding:12px;border-radius:12px;background:#f1f4f9}.package-size b{font-size:12px;font-weight:500}.search-place{display:grid;gap:4px;padding-top:2px}.search-empty{margin:0;padding:12px 14px;background:#eff6ff;border:0}.search-empty b{font-size:12px}.search-empty p{font-size:10px;line-height:15px}.search-bottom{display:grid;gap:8px;margin-top:auto;padding-top:12px}.search-bottom .footer{padding-top:4px}.search-screen>.footer{display:none}
 @media(min-width:600px){.screen{padding-top:16px}}
 @media(max-width:360px){.otp{gap:8px}.otp input{width:52px;height:52px}.role-option.role-select small{font-size:12px}.profile-rating{gap:4px}}
+.deal-card{gap:9px}.deal-heading{display:flex;justify-content:space-between;align-items:center;gap:10px}.deal-heading>b{font-size:14px}.deal-heading>span{padding:5px 8px;border-radius:12px;background:#eff6ff;color:#2563eb;font-size:10px}.deal-card .muted{margin:0;overflow-wrap:anywhere}.deal-code{padding:9px;border-radius:10px;background:#eff6ff;color:#1d4ed8;font-size:12px}.deal-history{display:grid;gap:4px;padding-top:8px;border-top:1px solid #edf1f6}.deal-history>b{font-size:11px}.deal-history>small{color:#64748b;font-size:10px}
 .section-heading-actions{display:flex;align-items:center;gap:8px}
 .search-icon-button{width:36px;height:36px;display:grid;place-items:center;border:1px solid #dbeafe;border-radius:12px;background:#eff6ff;cursor:pointer}
 .search-icon-button img{width:18px;height:18px;object-fit:contain}
@@ -95,3 +147,57 @@ html,body,#root{min-height:100%;background:#f8fafc}
 .home-screen[data-screen="registered-home"] .home-actions .button{min-height:52px;border-radius:14px;font-size:14px}
 .home-screen[data-screen="registered-home"] .home-actions .home-action-icon{width:18px;height:18px}
 .home-screen[data-screen="registered-home"] .footer{max-width:360px;margin-top:8px;padding-top:8px;color:#64748b;font-size:11px;line-height:16px}
+.active-role{display:flex;align-items:center;gap:10px}.active-role-badge{display:inline-flex;align-items:center;justify-content:center;padding:5px 9px;border-radius:6px;color:#fff;font-size:12px;font-weight:600;line-height:1.2}.active-role-badge.courier{background:#C870CA}.active-role-badge.sender{background:#78D5B7}
+.home-screen[data-screen="registered-home"] .home-actions.courier-home-actions{grid-template-columns:1fr}.home-screen[data-screen="registered-home"] .home-actions.courier-home-actions .button{grid-column:1;justify-self:center;width:min(100%,300px)}
+
+
+.app-shell,
+.mo-screen {
+  width: 100%;
+  max-width: 430px;
+  margin: 0 auto;
+  min-height: 100dvh;
+  background: #f8fafc;
+}
+
+.brand-badge {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.brand-badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.hero-icon-wrap {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 16px;
+  display: grid;
+  place-items: center;
+}
+
+.hero-icon-wrap img {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+}
+
+.confirm-badge img,
+.icon-button img,
+.field-icon,
+.back-link img,
+.role-card-icon img,
+.order-pin img,
+.setup-mark img,
+.chevron {
+  max-width: 24px;
+  max-height: 24px;
+  object-fit: contain;
+}

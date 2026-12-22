@@ -1,5 +1,5 @@
-
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
+import { apiClient } from './api/runtime.js'
 import './orders.css'
 
 const emptyParcel = {
@@ -13,9 +13,11 @@ const emptyParcel = {
 
 const emptyOrder = {
   parcelId: '',
-  from: '',
-  to: '',
   date: '',
+  startLatitude: '',
+  startLongitude: '',
+  endLatitude: '',
+  endLongitude: '',
   weight: '',
   length: '',
   width: '',
@@ -30,6 +32,50 @@ function load(key) {
     return JSON.parse(localStorage.getItem(key)) || []
   } catch {
     return []
+  }
+}
+
+function localDateTime(value) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+}
+
+function numberOrNull(value) {
+  return value === '' || value == null ? null : Number(value)
+}
+
+function formatRouteCoords(item) {
+  return `(${item.startLatitude ?? '—'}, ${item.startLongitude ?? '—'}) → (${item.endLatitude ?? '—'}, ${item.endLongitude ?? '—'})`
+}
+
+function mapApiOrder(item) {
+  const id = String(item.delivererIntentId ?? item.DelivererIntentId)
+  const startLatitude = item.startLatitude ?? item.StartLatitude
+  const startLongitude = item.startLongitude ?? item.StartLongitude
+  const endLatitude = item.endLatitude ?? item.EndLatitude
+  const endLongitude = item.endLongitude ?? item.EndLongitude
+  const statusCode = item.orderStatusCode ?? item.OrderStatusCode ?? 'Published'
+  const visibility = statusCode === 'Private' ? 'private' : 'public'
+  return {
+    id,
+    apiOrder: true,
+    role: 'courier',
+    status: visibility === 'draft' ? 'draft' : visibility === 'private' ? 'private' : 'published',
+    visibility,
+    date: localDateTime(item.departureTimeAtUtc ?? item.DepartureTimeAtUtc),
+    startLatitude: String(startLatitude ?? ''),
+    startLongitude: String(startLongitude ?? ''),
+    endLatitude: String(endLatitude ?? ''),
+    endLongitude: String(endLongitude ?? ''),
+    weight: String(item.availableMaxWeight ?? item.AvailableMaxWeight ?? ''),
+    length: String(item.availableMaxLength ?? item.AvailableMaxLength ?? ''),
+    width: String(item.availableMaxDepth ?? item.AvailableMaxDepth ?? ''),
+    height: String(item.availableMaxHeight ?? item.AvailableMaxHeight ?? ''),
+    minPrice: String(item.minRewardReceived ?? item.MinRewardReceived ?? ''),
+    maxPrice: String(item.maxRewardReceived ?? item.MaxRewardReceived ?? ''),
+    isAvailable: item.isAvailableAsTarget ?? item.IsAvailableAsTarget ?? false,
   }
 }
 
@@ -63,20 +109,52 @@ export default function Orders({
   initialRole = 'sender',
   onBack
 }) {
-  const parcelKey = `passby-parcels:${account?.email || 'demo'}`
-  const orderKey = `passby-orders:${account?.email || 'demo'}`
+  const ownerEmail = account?.email || localStorage.getItem('passby_last_email') || 'default'
+  const parcelKey = `passby-parcels:${ownerEmail}`
+  const orderKey = `passby-orders:${ownerEmail}`
 
   const [screen, setScreen] = useState(initialScreen)
   const [role, setRole] = useState(initialRole)
   const [filter, setFilter] = useState('all')
   const [parcels, setParcels] = useState(() => load(parcelKey))
   const [orders, setOrders] = useState(() => load(orderKey))
+  const [courierOrders, setCourierOrders] = useState([])
+  const [courierOrdersBusy, setCourierOrdersBusy] = useState(false)
+  const [courierOrdersError, setCourierOrdersError] = useState('')
   const [parcel, setParcel] = useState(emptyParcel)
   const [order, setOrder] = useState(emptyOrder)
   const [editingParcel, setEditingParcel] = useState(null)
   const [editingOrder, setEditingOrder] = useState(null)
   const [parcelReturn, setParcelReturn] = useState('parcels')
   const [selectedOrder, setSelectedOrder] = useState(null)
+
+  useEffect(() => {
+    setParcels(load(parcelKey))
+    setOrders(load(orderKey))
+  }, [parcelKey, orderKey])
+
+  async function refreshCourierOrders() {
+    if (!account?.email) { setCourierOrdersError('Увійдіть до акаунта, щоб завантажити замовлення кур’єра.'); return }
+    setCourierOrdersBusy(true)
+    setCourierOrdersError('')
+    try {
+      const result = await apiClient.request('/api/deliverer/orders')
+      setCourierOrders(Array.isArray(result) ? result.map(item => mapApiOrder(item)) : [])
+    } catch (error) {
+      setCourierOrdersError(error?.message || 'Не вдалося завантажити замовлення з сервера.')
+    } finally { setCourierOrdersBusy(false) }
+  }
+
+  async function changeCourierOrderStatus(item, action) {
+    try {
+      await apiClient.request(`/api/deliverer/orders/${item.id}/${action}`, { method: 'POST' })
+      await refreshCourierOrders()
+    } catch (error) { alert(error?.message || 'Не вдалося змінити статус замовлення.') }
+  }
+
+  useEffect(() => {
+    if (role === 'courier') refreshCourierOrders()
+  }, [account?.email, role])
 
   function updateParcels(next) {
     setParcels(next)
@@ -130,20 +208,27 @@ export default function Orders({
     setScreen('order-form')
   }
 
-  function saveOrder(status) {
-    if (status !== 'draft') {
-      if (!order.from.trim() || !order.to.trim()) {
-        alert('Вкажіть маршрут.')
-        return
-      }
+  async function saveOrder(status) {
+    const coordinates = ['startLatitude', 'startLongitude', 'endLatitude', 'endLongitude']
 
+    if (status !== 'draft') {
       if (role === 'sender' && !order.parcelId) {
         alert('Оберіть або створіть посилку.')
         return
       }
+      if (coordinates.some(key => order[key] === '' || !Number.isFinite(Number(order[key])))) {
+        alert('Вкажіть усі 4 координати X / Y.')
+        return
+      }
+    }
 
-      if (role === 'courier' && !order.date) {
-        alert('Вкажіть дату та час відправлення.')
+    if (role === 'courier') {
+      if (!order.date || coordinates.some(key => order[key] === '')) {
+        alert('Для замовлення кур’єра вкажіть дату й усі 4 координати X / Y.')
+        return
+      }
+      if (Number(order.startLatitude) < -90 || Number(order.startLatitude) > 90 || Number(order.endLatitude) < -90 || Number(order.endLatitude) > 90 || Number(order.startLongitude) < -180 || Number(order.startLongitude) > 180 || Number(order.endLongitude) < -180 || Number(order.endLongitude) > 180) {
+        alert('Координати мають бути в межах −90…90 та −180…180.')
         return
       }
     }
@@ -160,8 +245,47 @@ export default function Orders({
     const item = {
       ...order,
       id: editingOrder || crypto.randomUUID(),
+      ownerEmail,
       role,
       status
+    }
+
+    if (role === 'courier') {
+      try {
+        const payload = {
+          startLatitude: Number(order.startLatitude),
+          startLongitude: Number(order.startLongitude),
+          endLatitude: Number(order.endLatitude),
+          endLongitude: Number(order.endLongitude),
+          departureTimeAtUtc: new Date(order.date).toISOString(),
+          availableMaxWeight: numberOrNull(order.weight),
+          availableMaxLength: numberOrNull(order.length),
+          availableMaxDepth: numberOrNull(order.width),
+          availableMaxHeight: numberOrNull(order.height),
+          minRewardReceived: numberOrNull(order.minPrice),
+          maxRewardReceived: numberOrNull(order.maxPrice),
+        }
+        let response
+        let id = editingOrder
+        if (order.apiOrder && editingOrder) {
+          response = await apiClient.request(`/api/deliverer/orders/${editingOrder}`, { method: 'PATCH', body: payload })
+        } else {
+          response = await apiClient.request('/api/deliverer/orders', { method: 'POST', body: { ...payload, saveAsDraft: status === 'draft' } })
+          id = String(response.delivererIntentId ?? response.DelivererIntentId)
+        }
+        if (status === 'published' && order.visibility === 'private') {
+          if (order.apiOrder && order.status === 'draft') await apiClient.request(`/api/deliverer/orders/${id}/publish`, { method: 'POST' })
+          if (!order.apiOrder || order.status !== 'private') await apiClient.request(`/api/deliverer/orders/${id}/unpublish`, { method: 'POST' })
+        } else if (status === 'published' && order.apiOrder && order.status !== 'published') {
+          await apiClient.request(`/api/deliverer/orders/${id}/publish`, { method: 'POST' })
+        }
+        await refreshCourierOrders()
+        setFilter('all')
+        setScreen('orders')
+      } catch (error) {
+        alert(error?.message || 'Не вдалося зберегти замовлення на сервері.')
+      }
+      return
     }
 
     updateOrders(
@@ -174,8 +298,8 @@ export default function Orders({
     setScreen('orders')
   }
 
-  const visibleOrders = orders.filter(item =>
-    item.role === role &&
+  const roleOrders = role === 'courier' ? courierOrders : orders.filter(item => item.role === 'sender')
+  const visibleOrders = roleOrders.filter(item =>
     (
       filter === 'all' ||
       (filter === 'draft' && item.status === 'draft') ||
@@ -222,7 +346,7 @@ export default function Orders({
               </span>
             </div>
 
-            <div className="mo-actions">
+            {role === 'sender' && <div className="mo-actions">
               <button onClick={() => {
                 setParcel(item)
                 setEditingParcel(item.id)
@@ -238,16 +362,25 @@ export default function Orders({
               }}>
                 + Створити замовлення →
               </button>
-            </div>
+            </div>}
           </article>
         ))}
 
-        <button
-          className="mo-primary mo-bottom"
-          onClick={() => createParcel()}
-        >
-          + Створити посилку
-        </button>
+        {role === 'sender' ? (
+          <button
+            className="mo-primary mo-bottom"
+            onClick={() => createParcel()}
+          >
+            + Створити посилку
+          </button>
+        ) : (
+          <button
+            className="mo-primary mo-create-order"
+            onClick={() => createOrder()}
+          >
+            + Створити замовлення
+          </button>
+        )}
       </>}
 
       {screen === 'parcel-form' && <>
@@ -331,11 +464,14 @@ export default function Orders({
         <Header title="Мої замовлення" onBack={onBack} />
 
         <button
-          className="mo-primary"
+          className={`mo-primary ${role === 'courier' ? 'mo-create-order' : ''}`}
           onClick={() => createOrder()}
         >
-          + Створити
+          {role === 'courier' ? '+ Створити замовлення' : '+ Створити'}
         </button>
+
+        {role === 'courier' && courierOrdersError && <div className="mo-error" role="alert">{courierOrdersError}<button onClick={refreshCourierOrders}>Спробувати ще раз</button></div>}
+        {role === 'courier' && courierOrdersBusy && <div className="mo-empty" role="status">Завантажуємо замовлення з сервера…</div>}
 
         <div className="mo-tabs">
           <button
@@ -349,7 +485,7 @@ export default function Orders({
             className={role === 'courier' ? 'active' : ''}
             onClick={() => setRole('courier')}
           >
-            Кур'єр ({orders.filter(o => o.role === 'courier').length})
+            Кур'єр ({courierOrders.length})
           </button>
         </div>
 
@@ -370,7 +506,7 @@ export default function Orders({
           ))}
         </div>
 
-        {!visibleOrders.length && (
+        {!visibleOrders.length && !(role === 'courier' && (courierOrdersBusy || courierOrdersError)) && (
           <div className="mo-empty">
             У цій категорії поки немає замовлень.
           </div>
@@ -388,13 +524,11 @@ export default function Orders({
               </span>
 
               <span className="mo-status">
-                {item.status === 'draft'
-                  ? 'Не опубліковано'
-                  : '● Доступний'}
+                {item.status === 'draft' ? 'Не опубліковано' : item.isAvailable === false && item.apiOrder ? 'Недоступне для нової угоди' : '● Доступний'}
               </span>
             </div>
 
-            <h3>♧ {item.from || 'Звідки'} → {item.to || 'Куди'}</h3>
+            <h3>♧ {formatRouteCoords(item)}</h3>
 
             {item.role === 'sender' ? (
               <div className="mo-tags">
@@ -424,7 +558,9 @@ export default function Orders({
                   className="mo-danger"
                   onClick={() => {
                     if (confirm('Видалити чернетку?')) {
-                      updateOrders(orders.filter(o => o.id !== item.id))
+                      item.apiOrder
+                        ? changeCourierOrderStatus(item, 'cancel')
+                        : updateOrders(orders.filter(o => o.id !== item.id))
                     }
                   }}
                 >
@@ -434,6 +570,7 @@ export default function Orders({
                 <button
                   className="mo-primary"
                   onClick={() => {
+                    if (item.apiOrder) { changeCourierOrderStatus(item, 'publish'); return }
                     setOrder(item)
                     setEditingOrder(item.id)
                     setScreen('order-form')
@@ -462,6 +599,7 @@ export default function Orders({
                 >
                   Редагувати
                 </button>
+                {item.apiOrder && <button className="mo-secondary" onClick={() => changeCourierOrderStatus(item, item.visibility === 'private' ? 'publish' : 'unpublish')}>{item.visibility === 'private' ? 'Опублікувати' : 'Приховати'}</button>}
               </>}
             </div>
           </article>
@@ -519,23 +657,14 @@ export default function Orders({
         )}
 
         <section className="mo-card">
-          <h3>
-            {role === 'sender' ? 'Маршрут доставки' : 'Маршрут поїздки'} *
-          </h3>
-
-          <Field
-            label="Звідки *"
-            value={order.from}
-            placeholder="м. Київ"
-            onChange={e => changeOrder('from', e.target.value)}
-          />
-
-          <Field
-            label="Куди *"
-            value={order.to}
-            placeholder="м. Львів"
-            onChange={e => changeOrder('to', e.target.value)}
-          />
+          <h3>Координати маршруту (4 точки X / Y) *</h3>
+          <p>Вкажіть 4 координати X та Y початкової і кінцевої точок.</p>
+          <div className="mo-two">
+            <Field label="X1 (Звідки X)" type="number" step="any" min="-90" max="90" required value={order.startLatitude} onChange={e => changeOrder('startLatitude', e.target.value)} placeholder="50.4501" />
+            <Field label="Y1 (Звідки Y)" type="number" step="any" min="-180" max="180" required value={order.startLongitude} onChange={e => changeOrder('startLongitude', e.target.value)} placeholder="30.5234" />
+            <Field label="X2 (Куди X)" type="number" step="any" min="-90" max="90" required value={order.endLatitude} onChange={e => changeOrder('endLatitude', e.target.value)} placeholder="49.8397" />
+            <Field label="Y2 (Куди Y)" type="number" step="any" min="-180" max="180" required value={order.endLongitude} onChange={e => changeOrder('endLongitude', e.target.value)} placeholder="24.0297" />
+          </div>
 
           {role === 'courier' && (
             <Field
@@ -657,7 +786,7 @@ export default function Orders({
         />
 
         <section className="mo-card">
-          <h3>{selectedOrder.from} → {selectedOrder.to}</h3>
+          <h3>{formatRouteCoords(selectedOrder)}</h3>
           <p>{selectedOrder.visibility === 'public' ? 'Публічне' : 'Приватне'} замовлення</p>
           <b>{priceText(selectedOrder)}</b>
 
