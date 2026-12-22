@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { dealsApi } from '../../api.js'
 import CourierScanner from './CourierScanner.jsx'
+import PaymentStatusPanel from './PaymentStatusPanel.jsx'
+import { readDealWithPayment } from './paymentDetailSource.js'
 import PublicProfile from '../profile/PublicProfile.jsx'
 import { dealProfileTargets } from '../profile/profileModel.js'
 import {
-  statusLabel, roleLabel, dateText, priceText, coordinateText, checkDeal,
-  readDeal, actionsFor, deliveryTimeline, participantText,
+  statusLabel, roleLabel, dateText, coordinateText, checkDeal,
+  actionsFor, deliveryTimeline, participantText,
 } from './backendDealModel.js'
 import './agreement.css'
 import './delivery.css'
@@ -78,7 +80,7 @@ export default function BackendDeals({ ui, onBack, viewerId }) {
     setScanMode(null)
     setCodeNotice('')
     return run(async () => {
-      setDetails(await readDeal(dealsApi, id))
+      setDetails(await readDealWithPayment(dealsApi, id))
     })
   }
 
@@ -143,7 +145,7 @@ export default function BackendDeals({ ui, onBack, viewerId }) {
       setDetails(null)
       setCodeNotice('')
       try {
-        const fresh = await readDeal(dealsApi, selectedId)
+        const fresh = await readDealWithPayment(dealsApi, selectedId)
         setDetails(fresh)
         if (fresh.consistent && (mode === 'pickup' ? !!fresh.handover : fresh.completion.isCompleted)) {
           setNotice(mode === 'pickup'
@@ -207,7 +209,7 @@ export default function BackendDeals({ ui, onBack, viewerId }) {
       <Button kind="secondary" disabled={busy} onClick={loadDeals}>Оновити угоди</Button>
     </> : details ? (() => {
       const { raw, changes, completion } = details
-      const { terms, payment, participants } = raw
+      const { terms, participants } = raw
       const actions = actionsFor(details)
       const profileTargets = dealProfileTargets(participants, viewerId)
       const pendingGuest = participants.receiverParticipantId != null && participants.receiverUserId == null
@@ -224,16 +226,7 @@ export default function BackendDeals({ ui, onBack, viewerId }) {
         {actions.blocked && details.consistent && <p className="error" role="alert">Виконання угоди заблоковано або стан не визначено сервером.</p>}
         <Timeline details={details} />
 
-        <section className="ag-panel">
-          <h2>Оплата</h2>
-          <p>Винагорода: {priceText(terms.finalPriceWithoutCommission, terms.currency)}</p>
-          {raw.myRoles.includes('DeliveryRequester') && <>
-            <p>Комісія: {priceText(payment.commissionAmount, terms.currency)}</p>
-            <p>Разом: {priceText(payment.finalPriceWithCommission, terms.currency)}</p>
-          </>}
-          <p>Авторизація: {payment.isAuthorizationSucceeded ? '✓' : 'Очікується'}</p>
-          <p>Виплата кур’єру: {payment.isCourierPayoutSucceeded ? '✓' : 'Очікується'}</p>
-        </section>
+        <PaymentStatusPanel raw={raw} paymentDetail={details.paymentDetail} />
 
         <section className="ag-panel">
           <h2>Учасники угоди</h2>
