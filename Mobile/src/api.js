@@ -156,6 +156,9 @@ export const dealsApi = {
   get: id =>
     apiRequest(`${dealsPath}/${id}`),
 
+  payment: id =>
+    apiRequest(`${dealsPath}/${id}/payment`),
+
   stage: id =>
     apiRequest(`${dealsPath}/${id}/stage`),
 

@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { dealsApi } from '../../api.js'
 import CourierScanner from './CourierScanner.jsx'
 import PaymentStatusPanel from './PaymentStatusPanel.jsx'
+import { readDealWithPayment } from './paymentDetailSource.js'
 import PublicProfile from '../profile/PublicProfile.jsx'
 import { dealProfileTargets } from '../profile/profileModel.js'
 import {
   statusLabel, roleLabel, dateText, coordinateText, checkDeal,
-  readDeal, actionsFor, deliveryTimeline, participantText,
+  actionsFor, deliveryTimeline, participantText,
 } from './backendDealModel.js'
 import './agreement.css'
 import './delivery.css'
@@ -79,7 +80,7 @@ export default function BackendDeals({ ui, onBack, viewerId }) {
     setScanMode(null)
     setCodeNotice('')
     return run(async () => {
-      setDetails(await readDeal(dealsApi, id))
+      setDetails(await readDealWithPayment(dealsApi, id))
     })
   }
 
@@ -144,7 +145,7 @@ export default function BackendDeals({ ui, onBack, viewerId }) {
       setDetails(null)
       setCodeNotice('')
       try {
-        const fresh = await readDeal(dealsApi, selectedId)
+        const fresh = await readDealWithPayment(dealsApi, selectedId)
         setDetails(fresh)
         if (fresh.consistent && (mode === 'pickup' ? !!fresh.handover : fresh.completion.isCompleted)) {
           setNotice(mode === 'pickup'
@@ -225,7 +226,7 @@ export default function BackendDeals({ ui, onBack, viewerId }) {
         {actions.blocked && details.consistent && <p className="error" role="alert">Виконання угоди заблоковано або стан не визначено сервером.</p>}
         <Timeline details={details} />
 
-        <PaymentStatusPanel raw={raw} />
+        <PaymentStatusPanel raw={raw} paymentDetail={details.paymentDetail} />
 
         <section className="ag-panel">
           <h2>Учасники угоди</h2>

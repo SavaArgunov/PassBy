@@ -10,8 +10,8 @@ function StatusLine({ title, status }) {
   </div>
 }
 
-export default function PaymentStatusPanel({ raw, demoProviderResult }) {
-  const view = paymentStatusView(raw, { demoProviderResult })
+export default function PaymentStatusPanel({ raw, demoProviderResult, paymentDetail }) {
+  const view = paymentStatusView(raw, { demoProviderResult, paymentDetail })
   if (!view) return null
   return <section className="ag-panel ag-payment-panel">
     <h2>Оплата</h2>
@@ -39,5 +39,6 @@ export default function PaymentStatusPanel({ raw, demoProviderResult }) {
       </div>
     </div>}
     {view.message && <p className="ag-payment-note" role="status">{view.message}</p>}
+    {view.detailNotice && <p className="ag-payment-note" role="status">{view.detailNotice}</p>}
   </section>
 }
