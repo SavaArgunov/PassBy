@@ -1,0 +1,45 @@
+export class HttpError extends Error {
+  constructor(message, { status = 0, code = 'NETWORK' } = {}) { super(message); this.status = status; this.code = code }
+}
+
+export function createHttpClient({ baseUrl, getToken = () => null, onUnauthorized = () => {}, fetchImpl = globalThis.fetch, timeoutMs = 30000 }) {
+  const base = new URL(baseUrl)
+  if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) throw new Error('Некоректний API Base URL.')
+  base.pathname = `${base.pathname.replace(/\/$/, '')}/`
+  return {
+    async request(path, { method = 'GET', body, signal, authenticated = true } = {}) {
+      // Callers supply application-relative paths only; never send JWT to another origin.
+      if (!path.startsWith('/') || path.startsWith('//')) throw new Error('Потрібен відносний API-шлях.')
+      const url = new URL(path.slice(1), base)
+      if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname) || url.username || url.password || url.hash) throw new Error('API-шлях виходить за межі Base URL.')
+      signal?.throwIfAborted()
+      const token = authenticated ? getToken() : null
+      if (authenticated && !token) throw new HttpError('Увійдіть до акаунта, щоб виконати пошук.', { status: 401, code: 'UNAUTHORIZED' })
+      const controller = new AbortController()
+      const abort = () => controller.abort()
+      signal?.addEventListener('abort', abort, { once: true })
+      let timedOut = false
+      const timer = setTimeout(() => { timedOut = true; controller.abort() }, timeoutMs)
+      try {
+        const response = await fetchImpl(url, {
+          method, signal: controller.signal, credentials: 'omit', redirect: 'error',
+          headers: { Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        })
+        if (response.status === 401) {
+          if (authenticated) onUnauthorized(token)
+          throw new HttpError(authenticated ? 'Сеанс завершився. Увійдіть повторно.' : 'Неправильна електронна пошта або пароль.', { status: 401, code: 'UNAUTHORIZED' })
+        }
+        if (response.status === 403) throw new HttpError(authenticated ? 'Немає доступу до пошуку. Потрібна серверна роль DeliveryRequester; зверніться до адміністратора.' : 'Вхід заборонено. Зверніться до адміністратора.', { status: 403, code: 'FORBIDDEN' })
+        if (!response.ok) throw new HttpError(`Сервер не зміг виконати запит (${response.status}). Спробуйте ще раз.`, { status: response.status, code: 'HTTP' })
+        if (response.status === 204) return null
+        try { return await response.json() } catch { throw new HttpError('Сервер повернув некоректну відповідь.', { code: 'CONTRACT' }) }
+      } catch (error) {
+        if (signal?.aborted) throw new DOMException('Запит скасовано', 'AbortError')
+        if (timedOut) throw new HttpError('Час очікування відповіді вичерпано. Спробуйте ще раз.', { code: 'TIMEOUT' })
+        if (error instanceof HttpError) throw error
+        throw new HttpError('Не вдалося з’єднатися із сервером. Перевірте мережу та спробуйте ще раз.', { code: 'NETWORK' })
+      } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort) }
+    },
+  }
+}

@@ -1,0 +1,65 @@
+/* Scoped additions: leave SCRUM-57 and global Figma overrides unchanged. */
+.screen.courier-search-screen { gap: 16px; padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom)); background: #f8fafc; color: #0f172a; }
+.courier-search-screen .topbar { margin-bottom: 0; }
+.courier-search-screen .cs-role-switch { padding: 3px; height: 42px; border-radius: 11px; background: #f0f3f8; }
+.courier-search-screen .cs-role-switch button { height: 36px; font-size: 12px; }
+.courier-search-screen .cs-mode-switch { padding: 3px; min-height: 42px; border-radius: 11px; background: #f0f3f8; }
+.courier-search-screen .cs-mode-switch button { height: 36px; min-width: 0; padding: 0 6px; font-size: 12px; }
+.courier-search-screen .cs-order-select { gap: 8px; font-size: 12px; color: #64748b; }
+.courier-search-screen .cs-order-select select { height: 48px; border-radius: 12px; font-size: 14px; }
+.courier-search-screen .cs-intro { padding: 12px 16px; border-radius: 14px; }
+.courier-search-screen .cs-intro b { font-size: 14px; line-height: 20px; }
+.courier-search-screen .cs-intro p { font-size: 12px; line-height: 18px; margin: 4px 0 0; }
+.courier-search-screen .cs-order-card { padding: 20px 16px; border-radius: 20px; gap: 14px; }
+.courier-search-screen .cs-order-card .eyebrow { font-size: 12px; line-height: 18px; letter-spacing: 0; }
+.courier-search-screen .cs-order-card h2 { margin: 0; font-size: 18px; line-height: 26px; }
+.cs-order-row, .courier-search-screen .search-place { display: grid; gap: 4px; }
+.courier-search-screen .cs-order-card small { color: #64748b; font-size: 12px; line-height: 18px; }
+.courier-search-screen .cs-order-card b { font-size: 14px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
+.courier-search-screen .package-size { padding: 12px; background: #f1f5f9; border-radius: 12px; }
+.cs-search-form { display: grid; gap: 12px; }
+.cs-filters { padding: 16px; background: white; border: 1px solid #e2e8f0; border-radius: 20px; }
+.cs-filters summary { cursor: pointer; font-size: 14px; line-height: 20px; font-weight: 600; }
+.cs-filters summary > span { display: block; font-size: 11px; line-height: 17px; font-weight: 400; color: #64748b; margin-top: 4px; }
+.cs-filter-content { display: grid; gap: 18px; padding-top: 12px; }
+.cs-filter-content fieldset { display: grid; gap: 10px; padding: 0; margin: 0; border: 0; min-width: 0; }
+.cs-filter-content legend { padding: 0; font-size: 13px; font-weight: 600; margin-bottom: 10px; }
+.courier-search-screen .cs-search-form .field { gap: 6px; font-size: 12px; }
+.courier-search-screen .cs-search-form input, .courier-search-screen .cs-search-form select { width: 100%; min-width: 0; max-width: 100%; height: 46px; border: 1px solid #e2e8f0; border-radius: 10px; padding: 0 10px; font-size: 13px; color: #0f172a; background: white; }
+.courier-search-screen input[readonly] { background: #f1f5f9; color: #475569; }
+.cs-size-grid, .cs-two { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.cs-help, .cs-source-note { font-size: 12px; line-height: 18px; color: #64748b; margin: 0; }
+.cs-source-note { padding: 12px 14px; border: 1px solid #e2e8f0; border-radius: 14px; background: white; }
+.cs-demo { border: 1px solid #bfdbfe; border-radius: 14px; background: #eff6ff; padding: 12px 14px; font-size: 12px; line-height: 18px; }
+.cs-demo b { color: #1d4ed8; font-size: 13px; }
+.cs-demo p { margin: 5px 0 10px; color: #475569; }
+.cs-demo label { display: grid; gap: 5px; color: #475569; }
+.cs-demo select { width: 100%; height: 40px; border: 1px solid #dbeafe; border-radius: 8px; padding: 0 8px; font-size: 12px; background: white; color: #0f172a; }
+.cs-demo button, .cs-demo-link { min-height: 32px; padding: 6px 0; margin-top: 6px; border: 0; background: transparent; color: #2563eb; font-size: 12px; }
+.cs-results { display: grid; gap: 12px; }
+.cs-results-heading { display: grid; gap: 4px; }
+.cs-results-heading h2 { font-size: 17px; line-height: 24px; margin: 0; }
+.cs-results-heading small { color: #64748b; font-size: 11px; }
+.cs-result-card { padding: 16px; border: 1px solid #e2e8f0; border-radius: 20px; background: white; display: grid; gap: 12px; }
+.cs-result-top { display: flex; align-items: center; gap: 10px; }
+.cs-result-top > div { display: grid; gap: 2px; min-width: 0; }
+.cs-result-avatar { width: 38px; height: 38px; border-radius: 50%; background: #eff6ff; color: #2563eb; font-size: 15px; font-weight: 600; display: grid; place-items: center; flex: none; }
+.cs-result-card h3 { font-size: 15px; line-height: 21px; margin: 0; overflow-wrap: anywhere; }
+.cs-result-card small { color: #64748b; font-size: 11px; line-height: 17px; }
+.cs-departure { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0; color: #475569; font-size: 12px; line-height: 18px; }
+.cs-past { padding: 2px 7px; border-radius: 8px; background: #fff7ed; color: #9a3412; font-size: 10px; }
+.cs-capacity { display: grid; gap: 4px; padding: 12px; border-radius: 12px; background: #f1f5f9; }
+.cs-capacity > span { font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.cs-reward { display: grid; gap: 4px; }
+.cs-reward b { font-size: 16px; line-height: 23px; color: #2563eb; }
+.cs-state { border: 1px solid #e2e8f0; border-radius: 20px; padding: 20px 16px; text-align: center; background: white; }
+.cs-state h2 { font-size: 18px; line-height: 25px; margin: 0 0 8px; }
+.cs-state p { color: #64748b; font-size: 13px; line-height: 20px; margin: 0 0 16px; }
+.cs-error { border-color: #fecaca; }
+.cs-error h2 { color: #b91c1c; }
+.cs-loading { color: #2563eb; font-size: 13px; text-align: center; padding: 16px; }
+.cs-bottom { display: grid; gap: 12px; margin-top: auto; }
+.courier-search-screen .button { min-height: 52px; border-radius: 14px; font-size: 14px; }
+.courier-search-screen .cs-reset, .courier-search-screen .cs-bottom > .button { color: #64748b; }
+.courier-search-screen .footer { padding-top: 4px; font-size: 11px; line-height: 16px; }
+@media(max-width:375px) { .courier-search-screen .cs-order-card h2 { font-size: 17px; } .cs-filter-content input[type=datetime-local] { font-size: 12px; } }
